@@ -95,10 +95,19 @@ export function LatePermissionsPage() {
   const [ending, setEnding] = useState<LatePermission | null>(null)
   const [deleting, setDeleting] = useState<LatePermission | null>(null)
 
+  // The permission is saved first, then its file. If only the file fails, the permission
+  // stays saved (saving again would make a second one): the form closes and says so.
   const save = usePermissionMutation(async (a: { id?: number; input: LatePermissionInput; evidence: File | null }) => {
     const saved = a.id ? await permissionsApi.update(a.id, a.input) : await permissionsApi.create(a.input)
-    if (a.evidence) await permissionsApi.uploadEvidence(saved.id, a.evidence)
-    return saved
+    let evidenceError: string | null = null
+    if (a.evidence) {
+      try {
+        await permissionsApi.uploadEvidence(saved.id, a.evidence)
+      } catch (error) {
+        evidenceError = getErrorMessage(error)
+      }
+    }
+    return { saved, evidenceError }
   })
   const end = usePermissionMutation((id: number) => permissionsApi.end(id))
   const remove = usePermissionMutation((id: number) => permissionsApi.remove(id))
@@ -264,8 +273,14 @@ export function LatePermissionsPage() {
           onOpenChange={(o) => !o && setEditing(null)}
           permission={editing === 'new' ? undefined : editing}
           onSave={async (input, evidence) => {
-            await save.mutateAsync({ id: editing === 'new' ? undefined : editing.id, input, evidence })
-            toast.success(editing === 'new' ? t('attendance.permissions.given') : t('attendance.permissions.saved'))
+            const { saved, evidenceError } = await save.mutateAsync({ id: editing === 'new' ? undefined : editing.id, input, evidence })
+            if (evidenceError) {
+              toast.warning(t('attendance.permissions.savedWithoutEvidence', { code: saved.code, error: evidenceError }), {
+                duration: 10_000,
+              })
+            } else {
+              toast.success(editing === 'new' ? t('attendance.permissions.given') : t('attendance.permissions.saved'))
+            }
           }}
         />
       )}

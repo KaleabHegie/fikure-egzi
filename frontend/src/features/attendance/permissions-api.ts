@@ -135,7 +135,11 @@ export const permissionsApi = {
   uploadEvidence: (id: number, file: File) => {
     const body = new FormData()
     body.append('file', file)
-    return api.put<LatePermission>(`${BASE}/${id}/evidence`, body)
+    // The client sends JSON by default; a file must go as multipart, so let the
+    // browser set that header (with its boundary). Without this the server got no file.
+    return http
+      .put<{ data: LatePermission }>(`${BASE}/${id}/evidence`, body, { headers: { 'Content-Type': undefined } })
+      .then((r) => r.data.data)
   },
   removeEvidence: (id: number) => http.delete(`${BASE}/${id}/evidence`).then(() => undefined),
   /** The evidence file as a blob (it needs the sign-in, so it can't be a plain link). */

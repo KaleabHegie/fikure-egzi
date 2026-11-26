@@ -14,6 +14,7 @@ import { useLocalizedName } from '@/features/classes/use-localized'
 import { MemberAvatar } from '@/features/members/components/member-avatar'
 import { memberFullName } from '@/features/members/utils'
 import { msg, translateMessage } from '@/i18n'
+import { downscaleImage } from '@/lib/image'
 import { getErrorMessage } from '@/lib/api/errors'
 import { todayIso } from '@/lib/ethiopian-calendar'
 import { cn } from '@/lib/utils'
@@ -33,7 +34,10 @@ import {
 
 const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6] as const
 const MAX_EVIDENCE_BYTES = 5 * 1024 * 1024
-const EVIDENCE_TYPES = 'image/jpeg,image/png,image/webp,application/pdf'
+// Any photo the phone offers (it is converted below) or a PDF.
+const EVIDENCE_TYPES = 'image/*,application/pdf'
+/** Evidence photos are kept readable but small: longest side 1600 px, JPEG. */
+const EVIDENCE_PHOTO_SIZE = 1600
 
 const schema = z
   .object({
@@ -207,14 +211,33 @@ export function LatePermissionDialog({
     permission && !(OFFERED_TYPES as readonly PermissionType[]).includes(permission.type)
       ? [...OFFERED_TYPES, permission.type]
       : [...OFFERED_TYPES]
-  const pickFile = (file: File | undefined) => {
+  const [preparing, setPreparing] = useState(false)
+  /**
+   * Phone photos are often 3–10 MB, or HEIC: a photo is shrunk and turned into
+   * a JPEG here, the way member photos are, so it always fits. A PDF goes as it is.
+   */
+  const pickFile = async (file: File | undefined) => {
     setFileError(null)
     if (!file) return setEvidence(null)
-    if (file.size > MAX_EVIDENCE_BYTES) {
+    let chosen: File = file
+    if (file.type !== 'application/pdf') {
+      setPreparing(true)
+      try {
+        const jpeg = await downscaleImage(file, EVIDENCE_PHOTO_SIZE, 0.85)
+        chosen = new File([jpeg], `${file.name.replace(/\.[^.]+$/, '') || 'evidence'}.jpg`, { type: 'image/jpeg' })
+      } catch {
+        // The phone can't read this photo (e.g. some HEIC pictures).
+        setEvidence(null)
+        return setFileError(t('attendance.permissions.evidenceUnreadable'))
+      } finally {
+        setPreparing(false)
+      }
+    }
+    if (chosen.size > MAX_EVIDENCE_BYTES) {
       setEvidence(null)
       return setFileError(t('attendance.permissions.evidenceTooLarge'))
     }
-    setEvidence(file)
+    setEvidence(chosen)
   }
 
   const close = (o: boolean) => {
@@ -507,6 +530,7 @@ export function LatePermissionDialog({
               className="flex cursor-pointer items-center gap-2 rounded-lg border border-dashed px-3 py-2.5 text-sm hover:bg-accent/50"
             >
               <Paperclip className="size-4 text-muted-foreground" />
+              {preparing && <Loader2 className="size-4 animate-spin text-muted-foreground" />}
               <span className="min-w-0 flex-1 truncate">{evidence ? evidence.name : t('attendance.permissions.evidencePick')}</span>
             </label>
             <input
@@ -514,7 +538,7 @@ export function LatePermissionDialog({
               type="file"
               accept={EVIDENCE_TYPES}
               className="sr-only"
-              onChange={(e) => pickFile(e.target.files?.[0])}
+              onChange={(e) => void pickFile(e.target.files?.[0])}
             />
             <p className="text-xs text-muted-foreground">{t('attendance.permissions.evidenceHint')}</p>
             {fileError && <p className="text-sm text-destructive">{fileError}</p>}
@@ -529,7 +553,7 @@ export function LatePermissionDialog({
             <Button type="button" variant="outline" onClick={() => close(false)} disabled={form.formState.isSubmitting}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" disabled={form.formState.isSubmitting}>
+            <Button type="submit" disabled={form.formState.isSubmitting || preparing}>
               {form.formState.isSubmitting && <Loader2 className="animate-spin" />}
               {permission ? t('common.save') : t('attendance.permissions.save')}
             </Button>

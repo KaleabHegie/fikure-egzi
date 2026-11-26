@@ -20,11 +20,14 @@ import type { AuthenticatedUser } from '../../common/types/authenticated-user.js
 import {
   AddCandidatesDto,
   CreateExamDto,
+  CreateExamGroupDto,
   QueryCandidateSearchDto,
   QueryExamsDto,
+  SetExamGroupMarksDto,
   SetExamMarksDto,
   SetExamPartsDto,
   UpdateExamDto,
+  UpdateExamGroupDto,
 } from './dto/exam.dto.js';
 import { ExamsService } from './exams.service.js';
 
@@ -132,5 +135,49 @@ export class ExamsController {
     @CurrentUser() user: AuthenticatedUser,
   ) {
     return this.exams.setMarks(id, dto, user);
+  }
+
+  // ── Groups: made first, then given marks; candidates move in and out freely ──
+
+  @Post(':id/groups')
+  @RequirePermissions(PERMISSIONS.EXAMS_MANAGE)
+  createGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: CreateExamGroupDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.exams.createGroup(id, dto, user);
+  }
+
+  @Patch(':id/groups/:groupId')
+  @RequirePermissions(PERMISSIONS.EXAMS_MANAGE)
+  updateGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Body() dto: UpdateExamGroupDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.exams.updateGroup(id, groupId, dto, user);
+  }
+
+  @Delete(':id/groups/:groupId')
+  @RequirePermissions(PERMISSIONS.EXAMS_MANAGE)
+  removeGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.exams.removeGroup(id, groupId, user);
+  }
+
+  @Put(':id/groups/:groupId/marks')
+  @RequirePermissions(PERMISSIONS.EXAMS_MANAGE)
+  setGroupMarks(
+    @Param('id', ParseIntPipe) id: number,
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Body() dto: SetExamGroupMarksDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.exams.setGroupMarks(id, groupId, dto, user);
   }
 }

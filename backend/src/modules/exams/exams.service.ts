@@ -16,11 +16,14 @@ import { AuditService } from '../audit/audit.service.js';
 import type {
   AddCandidatesDto,
   CreateExamDto,
+  CreateExamGroupDto,
   ExamPartDto,
   QueryExamsDto,
+  SetExamGroupMarksDto,
   SetExamMarksDto,
   SetExamPartsDto,
   UpdateExamDto,
+  UpdateExamGroupDto,
 } from './dto/exam.dto.js';
 
 const ENTITY = 'Exam';
@@ -346,8 +349,8 @@ export class ExamsService {
   }
 
   /**
-   * The exam's groups that still have candidates, numbered 1, 2, 3… in the order
-   * they were marked, with who marked them.
+   * The exam's groups, numbered 1, 2, 3… in the order they were made, with who
+   * made them. A group stays (even with nobody in it) until it is deleted.
    */
   private async groups(
     groups: { id: number; createdAt: Date; createdById: number | null }[],
@@ -358,8 +361,7 @@ export class ExamsService {
       if (r.groupId !== null)
         members.set(r.groupId, [...(members.get(r.groupId) ?? []), r.member.id]);
     }
-    const kept = groups.filter((g) => members.has(g.id));
-    const userIds = [...new Set(kept.map((g) => g.createdById).filter((u) => u !== null))];
+    const userIds = [...new Set(groups.map((g) => g.createdById).filter((u) => u !== null))];
     const users = new Map(
       (
         await this.prisma.user.findMany({
@@ -368,12 +370,12 @@ export class ExamsService {
         })
       ).map((u) => [u.id, u.fullName]),
     );
-    return kept.map((g, i) => ({
+    return groups.map((g, i) => ({
       id: g.id,
       number: i + 1,
       createdAt: g.createdAt,
       createdBy: g.createdById === null ? null : (users.get(g.createdById) ?? null),
-      memberIds: members.get(g.id)!,
+      memberIds: members.get(g.id) ?? [],
     }));
   }
 
@@ -470,36 +472,248 @@ export class ExamsService {
 
   async setMarks(id: number, dto: SetExamMarksDto, actor: AuthenticatedUser) {
     const exam = await this.owned(id, actor);
-    const weight = new Map(exam.parts.map((p) => [p.id, Number(p.weight)]));
     const groups = dto.groups ?? [];
     const memberIds = [
       ...new Set([...dto.marks.map((m) => m.memberId), ...groups.flatMap((g) => g.memberIds)]),
     ];
-    const candidates = new Set(
-      (
-        await this.prisma.examCandidate.findMany({
-          where: { examId: id, memberId: { in: memberIds } },
-          select: { memberId: true },
-        })
-      ).map((c) => c.memberId),
-    );
-    const problems: string[] = [];
-    for (const m of dto.marks) {
-      const max = weight.get(m.partId);
-      if (max === undefined) problems.push('Unknown part');
-      else if (!candidates.has(m.memberId)) problems.push('exams.notCandidate');
-      else if (m.score !== null && m.score > max) {
-        problems.push(`exams.scoreOverWeight|${JSON.stringify({ max })}`);
-      }
-    }
+    const candidates = new Set(await this.candidatesAmong(id, memberIds));
+    const problems = this.markProblems(exam, dto.marks);
+    if (dto.marks.some((m) => !candidates.has(m.memberId))) problems.push('exams.notCandidate');
     if (groups.some((g) => g.memberIds.some((m) => !candidates.has(m)))) {
       problems.push('exams.notCandidate');
     }
     if (problems.length > 0) {
       throw new ValidationFailedException([{ field: 'marks', messages: [...new Set(problems)] }]);
     }
+    await this.writeMarks(dto.marks, actor);
+    // Groups sent with the marks: how the app made groups before they were made first.
+    if (groups.length > 0) await this.saveGroups(id, groups, actor);
+    await this.audit.record({
+      userId: actor.id,
+      action: 'UPDATE',
+      entity: ENTITY,
+      entityId: id,
+      changes: { marks: dto.marks.length, ...(groups.length > 0 && { groups: groups.length }) },
+    });
+    return this.sheet(id, actor);
+  }
+
+  /** Groups made with the marks (older app versions); a group left with nobody in it goes. */
+  private async saveGroups(
+    examId: number,
+    groups: { memberIds: number[] }[],
+    actor: AuthenticatedUser,
+  ) {
+    await this.prisma.$transaction(async (tx) => {
+      const moved = [...new Set(groups.flatMap((g) => g.memberIds))];
+      const before = await tx.examCandidate.findMany({
+        where: { examId, memberId: { in: moved }, groupId: { not: null } },
+        select: { groupId: true },
+      });
+      for (const g of groups) {
+        const group = await tx.examGroup.create({
+          data: { examId, createdById: actor.id },
+          select: { id: true },
+        });
+        await tx.examCandidate.updateMany({
+          where: { examId, memberId: { in: [...new Set(g.memberIds)] } },
+          data: { groupId: group.id },
+        });
+      }
+      const emptied = [...new Set(before.map((c) => c.groupId!))];
+      if (emptied.length > 0) {
+        await tx.examGroup.deleteMany({
+          where: { examId, id: { in: emptied }, members: { none: {} } },
+        });
+      }
+    });
+  }
+
+  // ── Groups ───────────────────────────────────────────────────────────────
+
+  /**
+   * Makes a group of candidates examined together, before they are given marks.
+   * Anyone already in another group moves to this one.
+   */
+  async createGroup(id: number, dto: CreateExamGroupDto, actor: AuthenticatedUser) {
+    await this.owned(id, actor);
+    const memberIds = await this.onlyCandidates(id, dto.memberIds);
+    const group = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.examGroup.create({
+        data: { examId: id, createdById: actor.id },
+        select: { id: true },
+      });
+      await tx.examCandidate.updateMany({
+        where: { examId: id, memberId: { in: memberIds } },
+        data: { groupId: created.id },
+      });
+      return created;
+    });
+    await this.audit.record({
+      userId: actor.id,
+      action: 'UPDATE',
+      entity: ENTITY,
+      entityId: id,
+      changes: { groupCreated: group.id, members: memberIds },
+    });
+    return { groupId: group.id, ...(await this.sheet(id, actor)) };
+  }
+
+  /**
+   * Puts candidates in the group (out of any other) or takes them out of it.
+   * Either way they stay on the exam, with their marks.
+   */
+  async updateGroup(
+    id: number,
+    groupId: number,
+    dto: UpdateExamGroupDto,
+    actor: AuthenticatedUser,
+  ) {
+    await this.owned(id, actor);
+    await this.groupOf(id, groupId);
+    const add = dto.add?.length ? await this.onlyCandidates(id, dto.add) : [];
+    const remove = [...new Set(dto.remove ?? [])].filter((m) => !add.includes(m));
+    await this.prisma.$transaction([
+      ...(add.length > 0
+        ? [
+            this.prisma.examCandidate.updateMany({
+              where: { examId: id, memberId: { in: add } },
+              data: { groupId },
+            }),
+          ]
+        : []),
+      ...(remove.length > 0
+        ? [
+            this.prisma.examCandidate.updateMany({
+              where: { examId: id, groupId, memberId: { in: remove } },
+              data: { groupId: null },
+            }),
+          ]
+        : []),
+    ]);
+    await this.audit.record({
+      userId: actor.id,
+      action: 'UPDATE',
+      entity: ENTITY,
+      entityId: id,
+      changes: {
+        group: groupId,
+        ...(add.length > 0 && { addedToGroup: add }),
+        ...(remove.length > 0 && { removedFromGroup: remove }),
+      },
+    });
+    return this.sheet(id, actor);
+  }
+
+  /** Deletes the group. Its members stay on the exam, with their marks. */
+  async removeGroup(id: number, groupId: number, actor: AuthenticatedUser) {
+    await this.owned(id, actor);
+    await this.groupOf(id, groupId);
+    await this.prisma.examGroup.delete({ where: { id: groupId } });
+    await this.audit.record({
+      userId: actor.id,
+      action: 'UPDATE',
+      entity: ENTITY,
+      entityId: id,
+      changes: { groupDeleted: groupId },
+    });
+    return this.sheet(id, actor);
+  }
+
+  /** Gives everyone now in the group the same marks (an empty mark clears it). */
+  async setGroupMarks(
+    id: number,
+    groupId: number,
+    dto: SetExamGroupMarksDto,
+    actor: AuthenticatedUser,
+  ) {
+    const exam = await this.owned(id, actor);
+    await this.groupOf(id, groupId);
+    const members = (
+      await this.prisma.examCandidate.findMany({
+        where: { examId: id, groupId, member: { deletedAt: null } },
+        select: { memberId: true },
+      })
+    ).map((c) => c.memberId);
+    const problems = this.markProblems(
+      exam,
+      dto.marks.map((m) => ({ ...m, memberId: 0 })),
+    );
+    if (members.length === 0) problems.push('exams.groupEmpty');
+    if (problems.length > 0) {
+      throw new ValidationFailedException([{ field: 'marks', messages: [...new Set(problems)] }]);
+    }
+    const marks = members.flatMap((memberId) => dto.marks.map((m) => ({ ...m, memberId })));
+    await this.writeMarks(marks, actor);
+    await this.audit.record({
+      userId: actor.id,
+      action: 'UPDATE',
+      entity: ENTITY,
+      entityId: id,
+      changes: {
+        group: groupId,
+        groupMarks: Object.fromEntries(dto.marks.map((m) => [m.partId, m.score])),
+        members: members.length,
+      },
+    });
+    return this.sheet(id, actor);
+  }
+
+  /** The group, which must be one of this exam's. */
+  private async groupOf(examId: number, groupId: number) {
+    const group = await this.prisma.examGroup.findFirst({
+      where: { id: groupId, examId },
+      select: { id: true },
+    });
+    if (!group) throw new NotFoundException(`Group ${groupId} not found`);
+    return group;
+  }
+
+  /** Those of the members sitting the exam. */
+  private async candidatesAmong(examId: number, memberIds: number[]) {
+    return (
+      await this.prisma.examCandidate.findMany({
+        where: { examId, memberId: { in: memberIds } },
+        select: { memberId: true },
+      })
+    ).map((c) => c.memberId);
+  }
+
+  /** The members, all of whom must be sitting the exam. */
+  private async onlyCandidates(examId: number, memberIds: number[]) {
+    const wanted = [...new Set(memberIds)];
+    const found = new Set(await this.candidatesAmong(examId, wanted));
+    if (wanted.some((m) => !found.has(m))) {
+      throw new ValidationFailedException([
+        { field: 'memberIds', messages: ['exams.notCandidate'] },
+      ]);
+    }
+    return wanted;
+  }
+
+  /** Unknown parts and marks above a part's weight. */
+  private markProblems(
+    exam: { parts: { id: number; weight: Prisma.Decimal | number }[] },
+    marks: { partId: number; score: number | null }[],
+  ) {
+    const weight = new Map(exam.parts.map((p) => [p.id, Number(p.weight)]));
+    const problems: string[] = [];
+    for (const m of marks) {
+      const max = weight.get(m.partId);
+      if (max === undefined) problems.push('Unknown part');
+      else if (m.score !== null && m.score > max) {
+        problems.push(`exams.scoreOverWeight|${JSON.stringify({ max })}`);
+      }
+    }
+    return problems;
+  }
+
+  private async writeMarks(
+    marks: { partId: number; memberId: number; score: number | null }[],
+    actor: AuthenticatedUser,
+  ) {
     await this.prisma.$transaction(
-      dto.marks.map((m) =>
+      marks.map((m) =>
         m.score === null
           ? this.prisma.examMark.deleteMany({ where: { partId: m.partId, memberId: m.memberId } })
           : this.prisma.examMark.upsert({
@@ -514,36 +728,6 @@ export class ExamsService {
             }),
       ),
     );
-    if (groups.length > 0) await this.saveGroups(id, groups, actor);
-    await this.audit.record({
-      userId: actor.id,
-      action: 'UPDATE',
-      entity: ENTITY,
-      entityId: id,
-      changes: { marks: dto.marks.length, ...(groups.length > 0 && { groups: groups.length }) },
-    });
-    return this.sheet(id, actor);
-  }
-
-  /** Records who was marked together; a member is in the group they were last marked with. */
-  private async saveGroups(
-    examId: number,
-    groups: { memberIds: number[] }[],
-    actor: AuthenticatedUser,
-  ) {
-    await this.prisma.$transaction(async (tx) => {
-      for (const g of groups) {
-        const group = await tx.examGroup.create({
-          data: { examId, createdById: actor.id },
-          select: { id: true },
-        });
-        await tx.examCandidate.updateMany({
-          where: { examId, memberId: { in: [...new Set(g.memberIds)] } },
-          data: { groupId: group.id },
-        });
-      }
-      await tx.examGroup.deleteMany({ where: { examId, members: { none: {} } } });
-    });
   }
 
   /** A member's exams and results (member page), limited to what the actor may see. */

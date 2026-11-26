@@ -198,3 +198,53 @@ export class SetExamMarksDto {
   @Type(() => ExamGroupDto)
   groups?: ExamGroupDto[];
 }
+
+/** A new group: candidates examined together, made before they are given marks. */
+export class CreateExamGroupDto {
+  @ApiProperty({ type: [Number] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(1000)
+  @IsInt({ each: true })
+  memberIds: number[];
+}
+
+/** Candidates moved into or out of a group; they stay on the exam either way. */
+export class UpdateExamGroupDto {
+  @ApiPropertyOptional({ type: [Number], description: 'Candidates to put in the group' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsInt({ each: true })
+  add?: number[];
+
+  @ApiPropertyOptional({ type: [Number], description: 'Candidates to take out of the group' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(1000)
+  @IsInt({ each: true })
+  remove?: number[];
+}
+
+export class ExamGroupMarkDto {
+  @ApiProperty()
+  @IsInt()
+  partId: number;
+
+  @ApiProperty({ nullable: true, description: 'null clears the mark' })
+  @ValidateIf((_, v) => v !== null)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  score: number | null;
+}
+
+/** The same marks for everyone in the group. */
+export class SetExamGroupMarksDto {
+  @ApiProperty({ type: [ExamGroupMarkDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ExamGroupMarkDto)
+  marks: ExamGroupMarkDto[];
+}

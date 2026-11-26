@@ -80,7 +80,7 @@ export interface ExamMember {
 
 export interface ExamCandidateRow {
   member: ExamMember
-  /** The group they were last marked together with, if any. */
+  /** The group they were examined with, if any. */
   groupId: number | null
   /** partId → mark */
   marks: Record<number, number>
@@ -88,13 +88,13 @@ export interface ExamCandidateRow {
   result: ExamResult | null
 }
 
-/** Candidates examined together and given the same marks at once. */
+/** Candidates examined together: made first, then given the same marks at once. */
 export interface ExamGroup {
   id: number
-  /** 1, 2, 3… in the order the groups were marked. */
+  /** 1, 2, 3… in the order the groups were made. */
   number: number
   createdAt: string
-  /** Who marked them (a user's name). */
+  /** Who made the group (a user's name). */
   createdBy: string | null
   memberIds: number[]
 }
@@ -108,6 +108,11 @@ export interface ExamSheet {
 export interface ExamMarkInput {
   partId: number
   memberId: number
+  score: number | null
+}
+
+export interface ExamGroupMarkInput {
+  partId: number
   score: number | null
 }
 

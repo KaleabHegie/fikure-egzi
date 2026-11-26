@@ -4,6 +4,7 @@ import type {
   CandidateSearchResult,
   Exam,
   ExamInput,
+  ExamGroupMarkInput,
   ExamListParams,
   ExamMarkInput,
   ExamPartInput,
@@ -31,9 +32,18 @@ export const examsApi = {
   removeCandidate: (id: number, memberId: number) => api.delete(`/exams/${id}/candidates/${memberId}`),
   candidateSearch: (id: number, search: string) =>
     api.get<CandidateSearchResult[]>(`/exams/${id}/candidate-search`, { params: { search } }),
-  /** groups: candidates given the same marks at once in this save (kept as "marked together"). */
-  setMarks: (id: number, input: { marks: ExamMarkInput[]; groups?: { memberIds: number[] }[] }) =>
-    api.put<ExamSheet>(`/exams/${id}/marks`, input),
+  setMarks: (id: number, input: { marks: ExamMarkInput[] }) => api.put<ExamSheet>(`/exams/${id}/marks`, input),
+  /** A group is made first (of candidates examined together), then given its marks. */
+  createGroup: (id: number, memberIds: number[]) =>
+    api.post<ExamSheet & { groupId: number }>(`/exams/${id}/groups`, { memberIds }),
+  /** Moves candidates into or out of a group; they stay on the exam either way. */
+  updateGroup: (id: number, groupId: number, change: { add?: number[]; remove?: number[] }) =>
+    api.patch<ExamSheet>(`/exams/${id}/groups/${groupId}`, change),
+  /** Deletes a group; its members stay on the exam with their marks. */
+  removeGroup: (id: number, groupId: number) => api.delete(`/exams/${id}/groups/${groupId}`),
+  /** The same marks for everyone now in the group. */
+  setGroupMarks: (id: number, groupId: number, marks: ExamGroupMarkInput[]) =>
+    api.put<ExamSheet>(`/exams/${id}/groups/${groupId}/marks`, { marks }),
   member: (memberId: number) => api.get<MemberExam[]>(`/exams/member/${memberId}`),
 }
 

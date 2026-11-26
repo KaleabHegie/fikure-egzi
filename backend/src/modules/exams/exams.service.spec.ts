@@ -73,7 +73,13 @@ describe('ExamsService', () => {
     member: { findMany: asyncMock() },
     examMark: { findMany: asyncMock(), count: asyncMock(), upsert: asyncMock() },
     examCandidate: { findMany: asyncMock(), createMany: asyncMock(), updateMany: asyncMock() },
-    examGroup: { findMany: asyncMock(), create: asyncMock(), deleteMany: asyncMock() },
+    examGroup: {
+      findMany: asyncMock(),
+      findFirst: asyncMock(),
+      create: asyncMock(),
+      delete: asyncMock(),
+      deleteMany: asyncMock(),
+    },
     user: { findMany: asyncMock() },
     department: { count: asyncMock() },
     $transaction: jest.fn<(arg: unknown) => unknown>(),
@@ -220,7 +226,7 @@ describe('ExamsService', () => {
     expect(candidates[0]).toMatchObject({ total: 40, result: null });
   });
 
-  it('numbers the groups marked together in order, leaving out ones nobody is in any more', async () => {
+  it('numbers the groups in the order they were made, keeping one nobody is in yet', async () => {
     prisma.exam.findFirst.mockResolvedValue(examRow());
     prisma.examCandidate.findMany.mockResolvedValue([
       { groupId: 30, member: member(1, 'Abebe') },
@@ -235,19 +241,22 @@ describe('ExamsService', () => {
     prisma.user.findMany.mockResolvedValue([{ id: 2, fullName: 'Exam Taker' }]);
     const { candidates, groups } = await service.sheet(9, office);
     expect(groups).toEqual([
-      { id: 30, number: 1, createdAt: at, createdBy: 'Exam Taker', memberIds: [1, 2] },
+      { id: 20, number: 1, createdAt: at, createdBy: 'Exam Taker', memberIds: [] },
+      { id: 30, number: 2, createdAt: at, createdBy: 'Exam Taker', memberIds: [1, 2] },
     ]);
     expect(candidates.map((c) => c.groupId)).toEqual([30, 30, null]);
   });
 
-  it('records a group marked together, and refuses one with someone not sitting the exam', async () => {
+  it('still takes a group sent with the marks (older app versions)', async () => {
     prisma.exam.findFirst.mockResolvedValue(examRow());
     prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 1 }]);
     await expect(
       service.setMarks(9, { marks: [], groups: [{ memberIds: [1, 7] }] }, office),
     ).rejects.toMatchObject({ details: [{ messages: ['exams.notCandidate'] }] });
 
-    prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 1 }, { memberId: 2 }]);
+    prisma.examCandidate.findMany
+      .mockResolvedValueOnce([{ memberId: 1 }, { memberId: 2 }])
+      .mockResolvedValueOnce([{ groupId: 30 }]);
     prisma.examGroup.create.mockResolvedValue({ id: 40 });
     await service.setMarks(
       9,
@@ -258,8 +267,107 @@ describe('ExamsService', () => {
       where: { examId: 9, memberId: { in: [1, 2] } },
       data: { groupId: 40 },
     });
+    // Only the group they left goes, and only if nobody is left in it.
     expect(prisma.examGroup.deleteMany).toHaveBeenCalledWith({
-      where: { examId: 9, members: { none: {} } },
+      where: { examId: 9, id: { in: [30] }, members: { none: {} } },
+    });
+  });
+
+  describe('groups', () => {
+    beforeEach(() => {
+      prisma.exam.findFirst.mockResolvedValue(examRow());
+      prisma.examGroup.findFirst.mockResolvedValue({ id: 40 });
+    });
+
+    it('makes a group first, of candidates only', async () => {
+      prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 1 }]);
+      await expect(service.createGroup(9, { memberIds: [1, 7] }, office)).rejects.toMatchObject({
+        details: [{ messages: ['exams.notCandidate'] }],
+      });
+      expect(prisma.examGroup.create).not.toHaveBeenCalled();
+
+      prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 1 }, { memberId: 2 }]);
+      prisma.examGroup.create.mockResolvedValue({ id: 40 });
+      const out = await service.createGroup(9, { memberIds: [1, 2, 2] }, office);
+      expect(out.groupId).toBe(40);
+      expect(prisma.examCandidate.updateMany).toHaveBeenCalledWith({
+        where: { examId: 9, memberId: { in: [1, 2] } },
+        data: { groupId: 40 },
+      });
+    });
+
+    it('takes someone out of the group without taking them off the exam', async () => {
+      await service.updateGroup(9, 40, { remove: [2] }, office);
+      expect(prisma.examCandidate.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.examCandidate.updateMany).toHaveBeenCalledWith({
+        where: { examId: 9, groupId: 40, memberId: { in: [2] } },
+        data: { groupId: null },
+      });
+    });
+
+    it('puts more candidates in the group', async () => {
+      prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 3 }]);
+      await service.updateGroup(9, 40, { add: [3] }, office);
+      expect(prisma.examCandidate.updateMany).toHaveBeenCalledWith({
+        where: { examId: 9, memberId: { in: [3] } },
+        data: { groupId: 40 },
+      });
+    });
+
+    it('refuses a group of another exam', async () => {
+      prisma.examGroup.findFirst.mockResolvedValue(null);
+      await expect(service.updateGroup(9, 99, { remove: [1] }, office)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      await expect(service.removeGroup(9, 99, office)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('gives everyone in the group the same marks', async () => {
+      prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 1 }, { memberId: 2 }]);
+      await service.setGroupMarks(
+        9,
+        40,
+        {
+          marks: [
+            { partId: 1, score: 35 },
+            { partId: 2, score: 50 },
+          ],
+        },
+        office,
+      );
+      expect(prisma.examMark.upsert).toHaveBeenCalledTimes(4);
+      expect(prisma.examMark.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { partId_memberId: { partId: 2, memberId: 2 } },
+          update: { score: 50, updatedById: 1 },
+        }),
+      );
+    });
+
+    it('refuses group marks above the weight, or for an empty group', async () => {
+      prisma.examCandidate.findMany.mockResolvedValueOnce([{ memberId: 1 }]);
+      await expect(
+        service.setGroupMarks(9, 40, { marks: [{ partId: 1, score: 45 }] }, office),
+      ).rejects.toMatchObject({ details: [{ messages: ['exams.scoreOverWeight|{"max":40}'] }] });
+
+      prisma.examCandidate.findMany.mockResolvedValueOnce([]);
+      await expect(
+        service.setGroupMarks(9, 40, { marks: [{ partId: 1, score: 30 }] }, office),
+      ).rejects.toMatchObject({ details: [{ messages: ['exams.groupEmpty'] }] });
+      expect(prisma.examMark.upsert).not.toHaveBeenCalled();
+    });
+
+    it('deletes a group, leaving its members on the exam', async () => {
+      await service.removeGroup(9, 40, office);
+      expect(prisma.examGroup.delete).toHaveBeenCalledWith({ where: { id: 40 } });
+      expect(prisma.examCandidate.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('closes groups to exam takers 5 days after the exam', async () => {
+      prisma.exam.findFirst.mockResolvedValue(examRow({ heldOn: new Date('2020-01-01') }));
+      await expect(service.createGroup(9, { memberIds: [1] }, mezmurAdmin)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
     });
   });
 

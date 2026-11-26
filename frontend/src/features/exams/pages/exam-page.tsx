@@ -24,7 +24,7 @@ import { ExamMarksSheet } from '../components/exam-marks-sheet'
 import { ExamPrintSheet } from '../components/exam-print-sheet'
 import { PartsDialog } from '../components/parts-dialog'
 import { fullyMarked, matchesFilter, type ExamFilter } from '../exam-filter'
-import type { ExamMember } from '../types'
+import type { ExamGroup, ExamMember } from '../types'
 
 /** A figure above the mark sheet; pressing it shows only those candidates (again: everyone). */
 function Figure({
@@ -75,8 +75,9 @@ export function ExamPage() {
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [removing, setRemoving] = useState<ExamMember | null>(null)
+  const [deletingGroup, setDeletingGroup] = useState<ExamGroup | null>(null)
   const [filter, setFilter] = useState<ExamFilter>('all')
-  /** Only one group marked together (picked on the mark sheet). */
+  /** Only one group (picked on the mark sheet). */
   const [group, setGroup] = useState<number | null>(null)
 
   const update = useExamMutation((input: Parameters<typeof examsApi.update>[1]) => examsApi.update(id, input))
@@ -84,6 +85,16 @@ export function ExamPage() {
   const addCandidates = useExamMutation((input: Parameters<typeof examsApi.addCandidates>[1]) => examsApi.addCandidates(id, input))
   const removeCandidate = useExamMutation((memberId: number) => examsApi.removeCandidate(id, memberId))
   const setMarks = useExamMutation((input: Parameters<typeof examsApi.setMarks>[1]) => examsApi.setMarks(id, input))
+  const createGroup = useExamMutation((memberIds: number[]) => examsApi.createGroup(id, memberIds))
+  const updateGroup = useExamMutation(
+    ({ groupId, change }: { groupId: number; change: Parameters<typeof examsApi.updateGroup>[2] }) =>
+      examsApi.updateGroup(id, groupId, change),
+  )
+  const removeGroup = useExamMutation((groupId: number) => examsApi.removeGroup(id, groupId))
+  const setGroupMarks = useExamMutation(
+    ({ groupId, marks }: { groupId: number; marks: Parameters<typeof examsApi.setGroupMarks>[2] }) =>
+      examsApi.setGroupMarks(id, groupId, marks),
+  )
   const remove = useExamMutation(() => examsApi.remove(id))
 
   if (sheet.isError) return <ErrorState error={sheet.error} onRetry={() => void sheet.refetch()} />
@@ -256,10 +267,18 @@ export function ExamPage() {
               if (g !== null) setFilter('all')
             }}
             editable={exam.canManage}
-            onSave={async (marks, groups) => {
-              await setMarks.mutateAsync({ marks, groups })
+            onSave={async (marks) => {
+              await setMarks.mutateAsync({ marks })
             }}
             onRemove={setRemoving}
+            onCreateGroup={async (memberIds) => (await createGroup.mutateAsync(memberIds)).groupId}
+            onChangeGroup={async (groupId, change) => {
+              await updateGroup.mutateAsync({ groupId, change })
+            }}
+            onGroupMarks={async (groupId, marks) => {
+              await setGroupMarks.mutateAsync({ groupId, marks })
+            }}
+            onDeleteGroup={setDeletingGroup}
           />
         )}
 
@@ -300,6 +319,26 @@ export function ExamPage() {
             if (!removing) return
             removeCandidate.mutate(removing.id, {
               onSuccess: () => setRemoving(null),
+              onError: (e) => toast.error(getErrorMessage(e)),
+            })
+          }}
+        />
+        <ConfirmDialog
+          open={deletingGroup !== null}
+          onOpenChange={(open) => !open && setDeletingGroup(null)}
+          title={t('exams.marks.groups.deleteTitle', { number: deletingGroup?.number ?? '' })}
+          description={t('exams.marks.groups.deleteBody', { count: deletingGroup?.memberIds.length ?? 0 })}
+          confirmLabel={t('exams.marks.groups.delete')}
+          destructive
+          pending={removeGroup.isPending}
+          onConfirm={() => {
+            if (!deletingGroup) return
+            removeGroup.mutate(deletingGroup.id, {
+              onSuccess: () => {
+                if (group === deletingGroup.id) setGroup(null)
+                setDeletingGroup(null)
+                toast.success(t('exams.marks.groups.deleted'))
+              },
               onError: (e) => toast.error(getErrorMessage(e)),
             })
           }}

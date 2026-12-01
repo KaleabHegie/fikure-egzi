@@ -317,7 +317,7 @@ export function AttendancePage() {
                 {t('attendance.import.button')}
               </Button>
             )}
-            {/* One scanner for every class running now: no class to pick first. */}
+            {/* One scanner for every class open today: no class to pick first. */}
             {can(PERMISSIONS.ATTENDANCE_TAKE) && (
               <Button size="lg" variant="outline" asChild>
                 <Link to="/attendance/scan">

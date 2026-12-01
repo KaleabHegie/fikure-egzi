@@ -74,7 +74,7 @@ describe('AttendanceService.scanAny (one scanner for every running session)', ()
     );
   });
 
-  it('only looks at open sessions of today that are running, in the scanner’s departments', async () => {
+  it('looks at every open session of today, in the scanner’s departments', async () => {
     prisma.attendanceSession.findMany.mockResolvedValue([]);
     prisma.member.count.mockResolvedValue(0);
     const out = await service.scanAny('FE-00007', 5, [4]);
@@ -84,9 +84,11 @@ describe('AttendanceService.scanAny (one scanner for every running session)', ()
     ).where;
     expect(where).toMatchObject({
       status: 'OPEN',
-      startsAt: { gte: expect.any(Date), lte: expect.any(Date) },
-      endsAt: { gte: expect.any(Date) },
+      startsAt: { gte: expect.any(Date), lt: expect.any(Date) },
     });
+    // The whole of today, whatever the time.
+    const { gte, lt } = where.startsAt as { gte: Date; lt: Date };
+    expect(lt.getTime() - gte.getTime()).toBe(86_400_000);
     // Department-scoped: only its departments' sessions.
     expect(where.OR).toBeDefined();
   });

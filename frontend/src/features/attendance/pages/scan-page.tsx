@@ -26,7 +26,7 @@ interface Feed {
 }
 
 /**
- * One scanner for every attendance running now: a scanned member is marked in
+ * One scanner for every attendance open today: a scanned member is marked in
  * the session of their own class or group, so the scanner at the door never
  * has to pick a class first. Someone in none of them is only reported.
  */

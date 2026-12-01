@@ -131,17 +131,17 @@ export interface ScanResult {
   inRoster: boolean
 }
 
-/** POST /attendance/scan — one scanner for every running session. */
+/** POST /attendance/scan — one scanner for every session open today. */
 export interface MultiScanResult {
   member: AttendanceMemberSummary
-  /** The running sessions of the member's own class or group, each recorded (empty: in none). */
+  /** Today's open sessions of the member's own class or group, each recorded (empty: in none). */
   marks: {
     session: { id: number; title: string; kind: SessionKind; startsAt: string; endsAt: string }
     record: AttendanceRecord
     alreadyRecorded: boolean
     inRoster: boolean
   }[]
-  /** How many sessions were running. */
+  /** How many sessions were open today. */
   running: number
 }
 

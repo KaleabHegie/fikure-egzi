@@ -62,9 +62,9 @@ export const attendanceApi = {
   reopen: (id: number) => api.post<AttendanceSession>(`${BASE}/${id}/reopen`),
   roster: (id: number) => api.get<RosterRow[]>(`${BASE}/${id}/roster`),
   scan: (id: number, code: string) => api.post<ScanResult>(`${BASE}/${id}/scan`, { code }),
-  /** Today's open sessions that are running now (one scanner covers them all). */
+  /** Every session of today still open (one scanner covers them all). */
   running: () => api.get<AttendanceSession[]>('/attendance/scan/sessions'),
-  /** Records the member in the running session(s) of their own class or group. */
+  /** Records the member in today's open session(s) of their own class or group. */
   scanAny: (code: string) => api.post<MultiScanResult>('/attendance/scan', { code }),
   mark: (id: number, memberId: number, status: AttendanceStatus, note?: string | null) =>
     api.put<AttendanceRecord>(`${BASE}/${id}/records/${memberId}`, { status, note }),
@@ -118,7 +118,7 @@ export function useAttendanceMutation<TArgs, TResult = unknown>(fn: (args: TArgs
   })
 }
 
-/** Sessions running now; checked again every minute so a session that starts shows up. */
+/** Today's open sessions; checked again every minute so a new one shows up. */
 export function useRunningSessions() {
   return useQuery({
     queryKey: attendanceKeys.running(),

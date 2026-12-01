@@ -98,14 +98,14 @@ export class AttendanceController {
     return this.attendance.roster(id, user.departmentIds);
   }
 
-  /** The sessions one scanner covers now: today's open sessions that are running. */
+  /** The sessions one scanner covers: every session of today still open. */
   @Get('scan/sessions')
   @RequirePermissions(PERMISSIONS.ATTENDANCE_TAKE)
   runningSessions(@CurrentUser() user: AuthenticatedUser) {
     return this.attendance.runningSessions(user.departmentIds);
   }
 
-  /** Records the member in whichever running session they belong to; no class to pick first. */
+  /** Records the member in whichever of today's open sessions they belong to; no class to pick first. */
   @Post('scan')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSIONS.ATTENDANCE_TAKE)

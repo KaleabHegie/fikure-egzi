@@ -19,9 +19,7 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
-import { attendanceApi, attendanceKeys, type SessionListParams } from '@/features/attendance/api'
-import { addisDate, sessionTimes } from '@/features/attendance/time'
-import type { AttendanceSession } from '@/features/attendance/types'
+import { attendanceApi, attendanceKeys } from '@/features/attendance/api'
 import { useAuth } from '@/features/auth/use-auth'
 import { getErrorMessage } from '@/lib/api/errors'
 import { formatEth } from '@/lib/ethiopian-calendar'
@@ -72,7 +70,6 @@ export function AppTabs() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [moreOpen, setMoreOpen] = useState(false)
-  const [picking, setPicking] = useState<AttendanceSession[] | null>(null)
   const [finding, setFinding] = useState(false)
 
   const canScan = can(PERMISSIONS.ATTENDANCE_TAKE)
@@ -80,25 +77,22 @@ export function AppTabs() {
   const tabs = TABS.filter((tab) => can(tab.permission)).slice(0, canScan ? 3 : 4)
   const onTab = tabs.some((tab) => tab.match(pathname))
 
-  /** The scan button goes to today's open session, asks which one when there are several. */
+  /**
+   * The scan button: with one attendance open today, straight to its page; with
+   * several, to the scanner for all of them (each member is marked in their own
+   * class), so nobody picks a class first.
+   */
   const scan = async () => {
     if (finding) return
     setFinding(true)
     try {
-      const today = addisDate(new Date().toISOString())
-      const params: SessionListParams = { page: 1, pageSize: 20, status: 'OPEN', from: today, to: today }
-      const page = await qc.fetchQuery({
-        queryKey: attendanceKeys.sessions(params),
-        queryFn: () => attendanceApi.list(params),
+      const running = await qc.fetchQuery({
+        queryKey: attendanceKeys.running(),
+        queryFn: attendanceApi.running,
         staleTime: 15_000,
       })
-      const open = page.data
-      if (open.length === 1) navigate(`/attendance/${open[0]!.id}`)
-      else if (open.length > 1) setPicking(open)
-      else {
-        toast.info(t('nav.tabs.noOpenSession'))
-        navigate('/attendance')
-      }
+      if (running.length === 1) navigate(`/attendance/${running[0]!.id}`)
+      else navigate('/attendance/scan')
     } catch (e) {
       toast.error(getErrorMessage(e))
     } finally {
@@ -158,38 +152,6 @@ export function AppTabs() {
 
       <MoreSheet open={moreOpen} onOpenChange={setMoreOpen} hidePaths={tabs.map((tab) => tab.to)} />
 
-      <Sheet open={picking !== null} onOpenChange={(o) => !o && setPicking(null)}>
-        <SheetContent
-          side="bottom"
-          showCloseButton={false}
-          className="max-h-[80svh] gap-0 overflow-y-auto rounded-t-3xl px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))]"
-        >
-          <Handle />
-          <SheetTitle className="text-lg font-semibold">{t('nav.tabs.pickSession')}</SheetTitle>
-          <SheetDescription className="mb-3">{t('nav.tabs.pickSessionHint')}</SheetDescription>
-          <ul className="space-y-2">
-            {picking?.map((s) => (
-              <li key={s.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPicking(null)
-                    navigate(`/attendance/${s.id}`)
-                  }}
-                  className="flex w-full items-center gap-3 rounded-2xl border bg-card px-4 py-3 text-left active:bg-accent"
-                >
-                  <ScanLine className="size-5 shrink-0 text-primary" aria-hidden />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-medium">{s.title}</span>
-                    <span className="block text-xs text-muted-foreground">{sessionTimes(s.startsAt, s.endsAt)}</span>
-                  </span>
-                  <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </SheetContent>
-      </Sheet>
     </>
   )
 }

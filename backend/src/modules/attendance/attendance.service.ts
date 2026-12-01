@@ -91,9 +91,6 @@ const SESSION_INCLUDE = {
 } satisfies Prisma.AttendanceSessionInclude;
 type SessionRow = Prisma.AttendanceSessionGetPayload<{ include: typeof SESSION_INCLUDE }>;
 
-/** A scanner records into a session from this long before it starts. */
-const SCAN_EARLY_MS = 60 * 60_000;
-
 type Audience = Pick<
   SessionRow,
   'classGradeId' | 'departmentId' | 'serviceGroupId' | 'extraServiceGroupIds'
@@ -558,35 +555,28 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     return { member: toSummary(member), ...(await this.checkIn(session, member.id, userId)) };
   }
 
-  /**
-   * Sessions a scanner at the door records into: open, today, and running —
-   * from an hour before they start until they end.
-   */
+  /** Sessions a scanner at the door records into: every session of today still open. */
   private async runningRows(scope: DepartmentScope) {
     await this.closeOverdue();
-    const now = new Date();
+    const today = addisDateTime(todayIso(), '00:00');
     return this.prisma.attendanceSession.findMany({
       where: {
         ...sessionScopeWhere(scope),
         status: AttendanceSessionStatus.OPEN,
-        startsAt: {
-          gte: addisDateTime(todayIso(now), '00:00'),
-          lte: new Date(now.getTime() + SCAN_EARLY_MS),
-        },
-        endsAt: { gte: now },
+        startsAt: { gte: today, lt: new Date(today.getTime() + 86_400_000) },
       },
       include: SESSION_INCLUDE,
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
   }
 
-  /** The sessions one scanner covers now (see runningRows), with their counts. */
+  /** The sessions one scanner covers (today's open ones), with their counts. */
   async runningSessions(scope: DepartmentScope) {
     return Promise.all((await this.runningRows(scope)).map((s) => this.withCounts(s)));
   }
 
   /**
-   * One scanner for every running session: the member is recorded in each
+   * One scanner for every session open today: the member is recorded in each
    * session whose class or group they belong to, so nobody has to pick the
    * class first. Someone in none of them is only reported.
    */

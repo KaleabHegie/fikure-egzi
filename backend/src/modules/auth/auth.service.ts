@@ -1,7 +1,13 @@
-import { ConflictException, Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { RequestMeta } from '../../common/decorators/request-meta.decorator.js';
 import { auditDiff } from '../../common/utils/audit-diff.js';
 import type { AuthenticatedUser, JwtPayload } from '../../common/types/authenticated-user.js';
@@ -60,7 +66,7 @@ export class AuthService {
       ipAddress: meta.ipAddress,
     });
 
-    return this.issueTokens(toAuthenticatedUser(user), meta);
+    return this.issueTokens(toAuthenticatedUser(user), meta, randomUUID());
   }
 
   /**
@@ -101,7 +107,7 @@ export class AuthService {
         data: { rotatedAt: new Date(now) },
       });
     }
-    return this.issueTokens(toAuthenticatedUser(stored.user), meta);
+    return this.issueTokens(toAuthenticatedUser(stored.user), meta, stored.sessionId);
   }
 
   async logout(refreshToken: string, user: AuthenticatedUser, meta: RequestMeta): Promise<void> {
@@ -125,6 +131,81 @@ export class AuthService {
       entityId: user.id,
       ipAddress: meta.ipAddress,
     });
+  }
+
+  // ── Signed-in devices ────────────────────────────────────────────────────
+
+  /**
+   * Where the user is signed in: one entry per device (sign-in), this one
+   * first, then the most recently used.
+   */
+  async sessions(user: AuthenticatedUser) {
+    const heads = await this.prisma.refreshToken.findMany({
+      where: { userId: user.id, revokedAt: null, rotatedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+      select: { sessionId: true, userAgent: true, ipAddress: true, createdAt: true },
+    });
+    const latest = new Map<string, (typeof heads)[number]>();
+    for (const h of heads) if (!latest.has(h.sessionId)) latest.set(h.sessionId, h);
+    const firsts = latest.size
+      ? await this.prisma.refreshToken.groupBy({
+          by: ['sessionId'],
+          where: { sessionId: { in: [...latest.keys()] } },
+          _min: { createdAt: true },
+        })
+      : [];
+    const startedAt = new Map(firsts.map((f) => [f.sessionId, f._min.createdAt]));
+    return [...latest.values()]
+      .map((h) => ({
+        id: h.sessionId,
+        current: h.sessionId === user.sessionId,
+        userAgent: h.userAgent,
+        ipAddress: h.ipAddress,
+        startedAt: startedAt.get(h.sessionId) ?? h.createdAt,
+        lastActiveAt: h.createdAt,
+      }))
+      .sort((a, b) => Number(b.current) - Number(a.current));
+  }
+
+  /** Signs one other device out. This device signs out with logout. */
+  async revokeSession(user: AuthenticatedUser, sessionId: string, meta: RequestMeta) {
+    if (sessionId === user.sessionId) {
+      throw new ValidationFailedException([{ field: 'id', messages: ['profile.devices.useSignOut'] }]);
+    }
+    const { count } = await this.prisma.refreshToken.updateMany({
+      where: { userId: user.id, sessionId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    if (count === 0) throw new NotFoundException('That device is already signed out');
+    await this.audit.record({
+      userId: user.id,
+      action: 'LOGOUT',
+      entity: 'User',
+      entityId: user.id,
+      changes: { signedOutDevice: sessionId },
+      ipAddress: meta.ipAddress,
+    });
+  }
+
+  /** Signs out every device but this one. */
+  async revokeOtherSessions(user: AuthenticatedUser, meta: RequestMeta) {
+    if (!user.sessionId) {
+      // A token from before sessions: it is replaced within minutes; until then this device is unknown.
+      throw new ValidationFailedException([{ field: 'id', messages: ['profile.devices.reload'] }]);
+    }
+    const { count } = await this.prisma.refreshToken.updateMany({
+      where: { userId: user.id, revokedAt: null, sessionId: { not: user.sessionId } },
+      data: { revokedAt: new Date() },
+    });
+    await this.audit.record({
+      userId: user.id,
+      action: 'LOGOUT',
+      entity: 'User',
+      entityId: user.id,
+      changes: { signedOutOtherDevices: true },
+      ipAddress: meta.ipAddress,
+    });
+    return { signedOut: count };
   }
 
   // ── Own profile ──────────────────────────────────────────────────────────
@@ -250,9 +331,13 @@ export class AuthService {
     });
   }
 
-  private async issueTokens(user: AuthenticatedUser, meta: RequestMeta): Promise<AuthTokensDto> {
+  private async issueTokens(
+    user: AuthenticatedUser,
+    meta: RequestMeta,
+    sessionId: string,
+  ): Promise<AuthTokensDto> {
     const { accessTtlSeconds, refreshTtlDays } = this.config.auth;
-    const payload: JwtPayload = { sub: user.id, email: user.email };
+    const payload: JwtPayload = { sub: user.id, email: user.email, sid: sessionId };
 
     const accessToken = await this.jwt.signAsync(payload, {
       expiresIn: accessTtlSeconds,
@@ -263,6 +348,7 @@ export class AuthService {
       data: {
         userId: user.id,
         tokenHash: hashToken(refreshToken),
+        sessionId,
         expiresAt: new Date(Date.now() + refreshTtlDays * 86_400_000),
         userAgent: meta.userAgent,
         ipAddress: meta.ipAddress,

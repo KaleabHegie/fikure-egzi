@@ -1,4 +1,16 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Patch, Post, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Put,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOkResponse, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Public } from '../../common/decorators/public.decorator.js';
@@ -51,6 +63,31 @@ export class AuthController {
   @ApiOkResponse({ type: AuthUserDto })
   me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
     return user;
+  }
+
+  /** Devices this account is signed in on (like Telegram's active sessions). */
+  @ApiBearerAuth()
+  @Get('sessions')
+  sessions(@CurrentUser() user: AuthenticatedUser) {
+    return this.auth.sessions(user);
+  }
+
+  /** Signs out every other device. Declared before sessions/:id. */
+  @ApiBearerAuth()
+  @Delete('sessions')
+  revokeOtherSessions(@CurrentUser() user: AuthenticatedUser, @ReqMeta() meta: RequestMeta) {
+    return this.auth.revokeOtherSessions(user, meta);
+  }
+
+  @ApiBearerAuth()
+  @Delete('sessions/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  revokeSession(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthenticatedUser,
+    @ReqMeta() meta: RequestMeta,
+  ): Promise<void> {
+    return this.auth.revokeSession(user, id, meta);
   }
 
   /** Own account details (profile page). Any signed-in user. */

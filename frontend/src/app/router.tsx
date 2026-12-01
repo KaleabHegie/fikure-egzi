@@ -252,6 +252,14 @@ export const router = createBrowserRouter([
                 ),
               },
               {
+                path: 'scan',
+                ...page(
+                  () => import('@/features/attendance/pages/scan-page'),
+                  (m) => m.ScanPage,
+                  PERMISSIONS.ATTENDANCE_TAKE,
+                ),
+              },
+              {
                 path: ':id',
                 ...page(
                   () => import('@/features/attendance/pages/session-page'),

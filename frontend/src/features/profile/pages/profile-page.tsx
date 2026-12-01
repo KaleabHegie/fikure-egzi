@@ -16,6 +16,7 @@ import { msg } from '@/i18n'
 import { applyApiFieldErrors, getErrorMessage } from '@/lib/api/errors'
 import { formatDateTime, initials } from '@/lib/format'
 import { type Profile, profileApi, useProfile, useUpdateProfile } from '../api'
+import { DevicesCard } from '../components/devices-card'
 
 const KNOWN_ROLES = ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'ATTENDANCE_ADMIN', 'EXAM_TAKER', 'ATTENDANCE_TAKER', 'TEACHER'] as const
 
@@ -213,6 +214,10 @@ export function ProfilePage() {
 
       <Card title={t('profile.password')} description={t('profile.passwordHint')}>
         <PasswordForm />
+      </Card>
+
+      <Card title={t('profile.devices.title')} description={t('profile.devices.hint')}>
+        <DevicesCard />
       </Card>
     </div>
   )

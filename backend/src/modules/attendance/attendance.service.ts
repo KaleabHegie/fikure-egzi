@@ -91,6 +91,9 @@ const SESSION_INCLUDE = {
 } satisfies Prisma.AttendanceSessionInclude;
 type SessionRow = Prisma.AttendanceSessionGetPayload<{ include: typeof SESSION_INCLUDE }>;
 
+/** A scanner records into a session from this long before it starts. */
+const SCAN_EARLY_MS = 60 * 60_000;
+
 type Audience = Pick<
   SessionRow,
   'classGradeId' | 'departmentId' | 'serviceGroupId' | 'extraServiceGroupIds'
@@ -547,6 +550,67 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
   ) {
     const session = await this.openSession(id, scope);
     assertDay(addisDateIso(session.startsAt), access);
+    const member = await this.memberByCode(code);
+    // Only the session's own people are recorded by scanning; anyone else is just reported.
+    if (!(await this.isInRoster(session, member.id))) {
+      return { member: toSummary(member), record: null, alreadyRecorded: false, inRoster: false };
+    }
+    return { member: toSummary(member), ...(await this.checkIn(session, member.id, userId)) };
+  }
+
+  /**
+   * Sessions a scanner at the door records into: open, today, and running —
+   * from an hour before they start until they end.
+   */
+  private async runningRows(scope: DepartmentScope) {
+    await this.closeOverdue();
+    const now = new Date();
+    return this.prisma.attendanceSession.findMany({
+      where: {
+        ...sessionScopeWhere(scope),
+        status: AttendanceSessionStatus.OPEN,
+        startsAt: {
+          gte: addisDateTime(todayIso(now), '00:00'),
+          lte: new Date(now.getTime() + SCAN_EARLY_MS),
+        },
+        endsAt: { gte: now },
+      },
+      include: SESSION_INCLUDE,
+      orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /** The sessions one scanner covers now (see runningRows), with their counts. */
+  async runningSessions(scope: DepartmentScope) {
+    return Promise.all((await this.runningRows(scope)).map((s) => this.withCounts(s)));
+  }
+
+  /**
+   * One scanner for every running session: the member is recorded in each
+   * session whose class or group they belong to, so nobody has to pick the
+   * class first. Someone in none of them is only reported.
+   */
+  async scanAny(code: string, userId: number, scope: DepartmentScope) {
+    const sessions = await this.runningRows(scope);
+    const member = await this.memberByCode(code);
+    const marks = [];
+    for (const session of sessions) {
+      if (!(await this.isInRoster(session, member.id))) continue;
+      marks.push({
+        session: {
+          id: session.id,
+          title: session.title,
+          kind: session.kind,
+          startsAt: session.startsAt,
+          endsAt: session.endsAt,
+        },
+        ...(await this.checkIn(session, member.id, userId)),
+      });
+    }
+    return { member: toSummary(member), marks, running: sessions.length };
+  }
+
+  private async memberByCode(code: string) {
     const memberCode = normalizeMemberCode(code);
     const member = await this.prisma.member.findFirst({
       where: { memberCode, deletedAt: null },
@@ -559,45 +623,40 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         memberCode,
       });
     }
-    // Only the session's own people are recorded by scanning; anyone else is just reported.
-    if (!(await this.isInRoster(session, member.id))) {
-      return { member: toSummary(member), record: null, alreadyRecorded: false, inRoster: false };
-    }
+    return member;
+  }
+
+  /** Records a scanned roster member (once: a second scan keeps the first check-in). */
+  private async checkIn(session: SessionRow, memberId: number, userId: number) {
     const existing = await this.prisma.attendanceRecord.findUnique({
-      where: { sessionId_memberId: { sessionId: id, memberId: member.id } },
+      where: { sessionId_memberId: { sessionId: session.id, memberId } },
     });
     if (
       existing &&
       (existing.status === AttendanceStatus.PRESENT || existing.status === AttendanceStatus.LATE)
     ) {
-      return {
-        member: toSummary(member),
-        record: recordView(existing),
-        alreadyRecorded: true,
-        inRoster: existing.inRoster,
-      };
+      return { record: recordView(existing), alreadyRecorded: true, inRoster: existing.inRoster };
     }
     const now = new Date();
     // Present, Late after the grace period, Absent past the cut-off — each moved later by
     // the member's late permission, if any. OTHER sessions only record Present.
     const graceMinutes =
-      (await this.coverMap(session, [member.id])).get(member.id)?.graceMinutes ?? 0;
+      (await this.coverMap(session, [memberId])).get(memberId)?.graceMinutes ?? 0;
     const status = isRegular(session.kind)
       ? statusForCheckIn(session.startsAt, session.lateAfterMinutes, now, {
           absentAfterMinutes: session.absentAfterMinutes,
           graceMinutes,
         })
       : AttendanceStatus.PRESENT;
-    const inRoster = true;
     const record = await this.prisma.attendanceRecord.upsert({
-      where: { sessionId_memberId: { sessionId: id, memberId: member.id } },
+      where: { sessionId_memberId: { sessionId: session.id, memberId } },
       create: {
-        sessionId: id,
-        memberId: member.id,
+        sessionId: session.id,
+        memberId,
         status,
         checkedInAt: now,
         method: AttendanceMethod.QR,
-        inRoster,
+        inRoster: true,
         recordedById: userId,
       },
       update: {
@@ -608,12 +667,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         recordedById: userId,
       },
     });
-    return {
-      member: toSummary(member),
-      record: recordView(record),
-      alreadyRecorded: false,
-      inRoster,
-    };
+    return { record: recordView(record), alreadyRecorded: false, inRoster: true };
   }
 
   /** Manual mark from the roster checklist. */

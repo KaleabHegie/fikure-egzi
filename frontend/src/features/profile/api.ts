@@ -22,6 +22,18 @@ export interface ProfileInput {
 }
 
 const KEY = ['profile'] as const
+const DEVICES_KEY = ['profile', 'devices'] as const
+
+/** One device (sign-in) the account is signed in on. */
+export interface SignedInDevice {
+  id: string
+  /** This device. */
+  current: boolean
+  userAgent: string | null
+  ipAddress: string | null
+  startedAt: string
+  lastActiveAt: string
+}
 
 export const profileApi = {
   get: () => api.get<Profile>('/auth/profile'),
@@ -31,6 +43,22 @@ export const profileApi = {
       // This device's refresh token: it stays signed in, other devices are signed out.
       .put('/auth/password', { currentPassword, newPassword, refreshToken: session.getRefreshToken() ?? undefined })
       .then(() => undefined),
+  devices: () => api.get<SignedInDevice[]>('/auth/sessions'),
+  signOutDevice: (id: string) => api.delete(`/auth/sessions/${id}`),
+  signOutOtherDevices: () => http.delete<{ data: { signedOut: number } }>('/auth/sessions').then((r) => r.data.data),
+}
+
+export function useDevices() {
+  return useQuery({ queryKey: DEVICES_KEY, queryFn: profileApi.devices })
+}
+
+/** Wraps a sign-out so the device list refreshes after it. */
+export function useDeviceMutation<TArgs, TResult>(fn: (args: TArgs) => Promise<TResult>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => void qc.invalidateQueries({ queryKey: DEVICES_KEY }),
+  })
 }
 
 export function useProfile() {

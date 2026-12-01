@@ -98,6 +98,22 @@ export class AttendanceController {
     return this.attendance.roster(id, user.departmentIds);
   }
 
+  /** The sessions one scanner covers now: today's open sessions that are running. */
+  @Get('scan/sessions')
+  @RequirePermissions(PERMISSIONS.ATTENDANCE_TAKE)
+  runningSessions(@CurrentUser() user: AuthenticatedUser) {
+    return this.attendance.runningSessions(user.departmentIds);
+  }
+
+  /** Records the member in whichever running session they belong to; no class to pick first. */
+  @Post('scan')
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions(PERMISSIONS.ATTENDANCE_TAKE)
+  @ApiNotFoundResponse({ description: 'No member with that ID' })
+  scanAny(@Body() dto: ScanDto, @CurrentUser() user: AuthenticatedUser) {
+    return this.attendance.scanAny(dto.code, user.id, user.departmentIds);
+  }
+
   @Post('sessions/:id/scan')
   @HttpCode(HttpStatus.OK)
   @RequirePermissions(PERMISSIONS.ATTENDANCE_TAKE)

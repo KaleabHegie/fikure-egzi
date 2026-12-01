@@ -1,4 +1,4 @@
-import { CalendarCheck, CalendarDays, CalendarRange, ChevronRight, Clock, FileSpreadsheet, ListFilter, Plus, Search, Users } from 'lucide-react'
+import { CalendarCheck, CalendarDays, CalendarRange, ChevronRight, Clock, FileSpreadsheet, ListFilter, Plus, ScanLine, Search, Users } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router'
@@ -315,6 +315,15 @@ export function AttendancePage() {
               <Button size="lg" variant="outline" onClick={() => setImporting(true)}>
                 <FileSpreadsheet />
                 {t('attendance.import.button')}
+              </Button>
+            )}
+            {/* One scanner for every class running now: no class to pick first. */}
+            {can(PERMISSIONS.ATTENDANCE_TAKE) && (
+              <Button size="lg" variant="outline" asChild>
+                <Link to="/attendance/scan">
+                  <ScanLine />
+                  {t('attendance.scanAll.button')}
+                </Link>
               </Button>
             )}
             {can(PERMISSIONS.ATTENDANCE_MANAGE) && (

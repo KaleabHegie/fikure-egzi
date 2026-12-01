@@ -1,7 +1,9 @@
 import { jest } from '@jest/globals';
-import { UnauthorizedException } from '@nestjs/common';
+import { NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
+import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
 import type { AppConfigService } from '../../config/app-config.service.js';
 import type { PrismaService } from '../../prisma/prisma.service.js';
 import type { AuditService } from '../audit/audit.service.js';
@@ -20,6 +22,8 @@ describe('AuthService', () => {
       create: asyncMock(),
       update: asyncMock(),
       updateMany: asyncMock(),
+      findMany: asyncMock(),
+      groupBy: asyncMock(),
     },
   };
   const config = {
@@ -110,8 +114,8 @@ describe('AuthService', () => {
       ...overrides,
     });
 
-    it('rotates a valid refresh token', async () => {
-      prisma.refreshToken.findUnique.mockResolvedValue(token());
+    it('rotates a valid refresh token, keeping its sign-in session', async () => {
+      prisma.refreshToken.findUnique.mockResolvedValue(token({ sessionId: 'sess-a' }));
 
       const result = await service.refresh('a'.repeat(64), meta);
 
@@ -120,6 +124,9 @@ describe('AuthService', () => {
         data: { rotatedAt: expect.any(Date) },
       });
       expect(result.refreshToken).not.toBe('a'.repeat(64));
+      expect(prisma.refreshToken.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ sessionId: 'sess-a' }),
+      });
     });
 
     it('still honours a token rotated moments ago (second tab, interrupted reload)', async () => {
@@ -161,6 +168,61 @@ describe('AuthService', () => {
       await expect(service.refresh('a'.repeat(64), meta)).rejects.toBeInstanceOf(
         UnauthorizedException,
       );
+    });
+  });
+
+  describe('signed-in devices', () => {
+    const me = { id: 1, sessionId: 'sess-a' } as AuthenticatedUser;
+
+    it('lists one entry per device, this one first', async () => {
+      const t = (sessionId: string, at: string, userAgent = 'Android') => ({
+        sessionId,
+        userAgent,
+        ipAddress: '10.0.0.1',
+        createdAt: new Date(at),
+      });
+      prisma.refreshToken.findMany.mockResolvedValue([
+        t('sess-b', '2026-12-01T10:00:00Z', 'iPhone'),
+        t('sess-a', '2026-12-01T09:00:00Z'),
+        // Two tabs refreshing at once: still one device.
+        t('sess-b', '2026-12-01T09:59:00Z', 'iPhone'),
+      ]);
+      prisma.refreshToken.groupBy.mockResolvedValue([
+        { sessionId: 'sess-a', _min: { createdAt: new Date('2026-11-20T08:00:00Z') } },
+        { sessionId: 'sess-b', _min: { createdAt: new Date('2026-11-30T08:00:00Z') } },
+      ]);
+      const list = await service.sessions(me);
+      expect(list.map((s) => [s.id, s.current])).toEqual([
+        ['sess-a', true],
+        ['sess-b', false],
+      ]);
+      expect(list[0]!.startedAt).toEqual(new Date('2026-11-20T08:00:00Z'));
+      expect(list[1]!.lastActiveAt).toEqual(new Date('2026-12-01T10:00:00Z'));
+    });
+
+    it('signs another device out, but not this one', async () => {
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 2 });
+      await service.revokeSession(me, 'sess-b', meta);
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 1, sessionId: 'sess-b', revokedAt: null },
+        data: { revokedAt: expect.any(Date) },
+      });
+      await expect(service.revokeSession(me, 'sess-a', meta)).rejects.toBeInstanceOf(
+        ValidationFailedException,
+      );
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.revokeSession(me, 'sess-x', meta)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+    });
+
+    it('signs out every other device', async () => {
+      prisma.refreshToken.updateMany.mockResolvedValue({ count: 3 });
+      await expect(service.revokeOtherSessions(me, meta)).resolves.toEqual({ signedOut: 3 });
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith({
+        where: { userId: 1, revokedAt: null, sessionId: { not: 'sess-a' } },
+        data: { revokedAt: expect.any(Date) },
+      });
     });
   });
 });

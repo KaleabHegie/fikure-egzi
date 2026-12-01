@@ -10,6 +10,7 @@ import type {
   MemberAttendanceSummary,
   RosterRow,
   ScanResult,
+  MultiScanResult,
   SessionInput,
   SessionKind,
   SessionStatus,
@@ -46,6 +47,7 @@ export const attendanceKeys = {
   roster: (id: number) => [...attendanceKeys.all, 'roster', id] as const,
   low: (p: LowAttendanceParams) => [...attendanceKeys.all, 'low', p] as const,
   member: (id: number) => [...attendanceKeys.all, 'member', id] as const,
+  running: () => [...attendanceKeys.all, 'running'] as const,
 }
 
 const BASE = '/attendance/sessions'
@@ -60,6 +62,10 @@ export const attendanceApi = {
   reopen: (id: number) => api.post<AttendanceSession>(`${BASE}/${id}/reopen`),
   roster: (id: number) => api.get<RosterRow[]>(`${BASE}/${id}/roster`),
   scan: (id: number, code: string) => api.post<ScanResult>(`${BASE}/${id}/scan`, { code }),
+  /** Today's open sessions that are running now (one scanner covers them all). */
+  running: () => api.get<AttendanceSession[]>('/attendance/scan/sessions'),
+  /** Records the member in the running session(s) of their own class or group. */
+  scanAny: (code: string) => api.post<MultiScanResult>('/attendance/scan', { code }),
   mark: (id: number, memberId: number, status: AttendanceStatus, note?: string | null) =>
     api.put<AttendanceRecord>(`${BASE}/${id}/records/${memberId}`, { status, note }),
   unmark: (id: number, memberId: number) => api.delete(`${BASE}/${id}/records/${memberId}`),
@@ -109,5 +115,14 @@ export function useAttendanceMutation<TArgs, TResult = unknown>(fn: (args: TArgs
       void qc.invalidateQueries({ queryKey: attendanceKeys.all })
       void qc.invalidateQueries({ queryKey: memberKeys.all })
     },
+  })
+}
+
+/** Sessions running now; checked again every minute so a session that starts shows up. */
+export function useRunningSessions() {
+  return useQuery({
+    queryKey: attendanceKeys.running(),
+    queryFn: attendanceApi.running,
+    refetchInterval: 60_000,
   })
 }

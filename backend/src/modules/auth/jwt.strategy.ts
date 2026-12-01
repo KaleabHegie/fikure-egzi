@@ -8,8 +8,9 @@ import { toAuthenticatedUser, USER_WITH_ACCESS } from './user-principal.js';
 
 /**
  * Validates the bearer token, then reloads the user's roles and permissions
- * from the database on every request — so deactivating a user or revoking a
- * permission takes effect immediately, not when the token expires.
+ * from the database on every request — so deactivating a user, revoking a
+ * permission or signing a device out takes effect immediately, not when the
+ * token expires.
  */
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
@@ -33,6 +34,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (!user || !user.isActive) {
       throw new UnauthorizedException('Account is inactive or no longer exists');
     }
-    return toAuthenticatedUser(user);
+    // A device signed out from another one stops at once, not when its token expires.
+    if (payload.sid) {
+      const alive = await this.prisma.refreshToken.count({
+        where: { sessionId: payload.sid, userId: user.id, revokedAt: null },
+      });
+      if (alive === 0) throw new UnauthorizedException('Session expired. Please sign in again.');
+    }
+    return { ...toAuthenticatedUser(user), ...(payload.sid && { sessionId: payload.sid }) };
   }
 }

@@ -15,9 +15,13 @@ export interface AuthenticatedUser {
   departmentIds: number[] | null;
   /** Assigned to the ፅህፈት ቤት (the secretariat), which oversees every department's work. */
   inOffice: boolean;
+  /** The sign-in (device) this request comes from; absent on tokens issued before sessions. */
+  sessionId?: string;
 }
 
 export interface JwtPayload {
   sub: number;
   email: string;
+  /** The sign-in session (see RefreshToken.sessionId). */
+  sid?: string;
 }

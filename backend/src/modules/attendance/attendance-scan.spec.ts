@@ -13,9 +13,10 @@ describe('AttendanceService.scanAny (one scanner for every running session)', ()
     member: { findFirst: jest.fn<Fn>(), count: jest.fn<Fn>() },
     attendanceRecord: { findUnique: jest.fn<Fn>(), upsert: jest.fn<Fn>() },
   };
+  const audit = { record: jest.fn<Fn>() };
   const service = new AttendanceService(
     prisma as unknown as PrismaService,
-    {} as AuditService,
+    audit as unknown as AuditService,
     {} as LatePermissionsService,
   );
   const now = Date.now();
@@ -71,6 +72,23 @@ describe('AttendanceService.scanAny (one scanner for every running session)', ()
     expect(prisma.attendanceRecord.upsert).toHaveBeenCalledTimes(1);
     expect(prisma.attendanceRecord.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ where: { sessionId_memberId: { sessionId: 2, memberId: 7 } } }),
+    );
+    // Audited on session 2: not marked before, Present now.
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entityId: 2,
+        changes: expect.objectContaining({
+          scanned: true,
+          rows: [
+            expect.objectContaining({
+              row: 'FE-00007 · Abebe Kebede',
+              change: 'added',
+              diff: expect.objectContaining({ status: { from: null, to: 'PRESENT' } }),
+            }),
+          ],
+        }),
+      }),
+      undefined,
     );
   });
 

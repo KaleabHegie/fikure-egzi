@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { assertInScope, type DepartmentScope } from '../../../common/auth/department-scope.js';
 import { ValidationFailedException } from '../../../common/filters/all-exceptions.filter.js';
-import { auditDiff, auditSnapshot } from '../../../common/utils/audit-diff.js';
+import { auditDiff, auditSnapshot, auditValue } from '../../../common/utils/audit-diff.js';
 import { dateOnly, todayIso } from '../../../common/utils/dates.js';
 import { detectImageType } from '../../../common/utils/image-type.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
@@ -398,7 +398,7 @@ export class LatePermissionsService {
 
   /** Ends a permission today; it stops applying straight away and stays in the record. */
   async end(id: number, userId: number, scope: DepartmentScope) {
-    await this.findRow(id, scope);
+    const current = await this.findRow(id, scope);
     const row = await this.prisma.latePermission.update({
       where: { id },
       data: { revokedAt: new Date() },
@@ -409,7 +409,10 @@ export class LatePermissionsService {
       action: 'UPDATE',
       entity: ENTITY,
       entityId: id,
-      changes: { ended: true },
+      changes: {
+        ended: true,
+        diff: { revokedAt: { from: auditValue(current.revokedAt), to: auditValue(row.revokedAt) } },
+      },
     });
     return toView(row);
   }
@@ -463,7 +466,11 @@ export class LatePermissionsService {
       action: 'UPDATE',
       entity: ENTITY,
       entityId: id,
-      changes: { fields: ['evidence'] },
+      changes: {
+        diff: {
+          evidenceName: { from: current.evidenceName ?? null, to: row.evidenceName ?? null },
+        },
+      },
     });
     return toView(row);
   }
@@ -481,7 +488,9 @@ export class LatePermissionsService {
       action: 'UPDATE',
       entity: ENTITY,
       entityId: id,
-      changes: { fields: ['evidence'], removed: true },
+      changes: {
+        diff: { evidenceName: { from: current.evidenceName ?? null, to: null } },
+      },
     });
     return toView(row);
   }

@@ -59,6 +59,13 @@ export interface AuditFieldChange {
   to: unknown
 }
 
+/** One of many records a single action changed: which, and each field before and after. */
+export interface AuditRow {
+  row: string
+  change?: 'added' | 'removed'
+  diff: Record<string, AuditFieldChange>
+}
+
 /** GET /audit/:id — one entry with the ids in its values named (field → id → name). */
 export interface AuditDetail extends AuditEntry {
   refs: Record<string, Record<string, { am: string; en: string }>>

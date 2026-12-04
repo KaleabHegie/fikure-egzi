@@ -170,7 +170,9 @@ export class AuthService {
   /** Signs one other device out. This device signs out with logout. */
   async revokeSession(user: AuthenticatedUser, sessionId: string, meta: RequestMeta) {
     if (sessionId === user.sessionId) {
-      throw new ValidationFailedException([{ field: 'id', messages: ['profile.devices.useSignOut'] }]);
+      throw new ValidationFailedException([
+        { field: 'id', messages: ['profile.devices.useSignOut'] },
+      ]);
     }
     const { count } = await this.prisma.refreshToken.updateMany({
       where: { userId: user.id, sessionId, revokedAt: null },

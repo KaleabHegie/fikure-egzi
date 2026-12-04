@@ -79,7 +79,7 @@ export function useAuditFormat() {
       // Enum values the record's page already names, e.g. gender MALE → ወንድ.
       const ns = entry ? ENTITY_FIELDS[entry.entity] : undefined
       if (/^[A-Z][A-Z_]+$/.test(raw)) {
-        for (const k of [ns && `${ns}.${key}.${raw}`, ns && `${ns}.${key}s.${raw}`, `members.${key}.${raw}`, `audit.actions.${raw}`]) {
+        for (const k of [ns && `${ns}.${key}.${raw}`, ns && `${ns}.${key}s.${raw}`, ns && `${ns}.${key}es.${raw}`, `members.${key}.${raw}`, `attendance.statuses.${raw}`, `attendance.sessionStatus.${raw}`, `audit.values.${raw}`, `audit.actions.${raw}`]) {
           const label = k ? text(k) : null
           if (label) return label
         }

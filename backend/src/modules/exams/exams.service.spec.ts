@@ -96,6 +96,10 @@ describe('ExamsService', () => {
     prisma.examGroup.findMany.mockResolvedValue([]);
     prisma.user.findMany.mockResolvedValue([]);
     prisma.department.count.mockResolvedValue(1);
+    // The audit lookups have their own test below; elsewhere they see nobody.
+    jest
+      .spyOn(service as unknown as { candidateState: () => Promise<unknown> }, 'candidateState')
+      .mockResolvedValue(new Map());
     // The Mezmur class (run by department 4) with its Geez and Ezel levels.
     prisma.classType.findUnique.mockResolvedValue({
       departmentId: 4,
@@ -427,5 +431,45 @@ describe('ExamsService', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('audits each candidate’s marks and group before and after', async () => {
+    (
+      service as unknown as { candidateState: { mockRestore: () => void } }
+    ).candidateState.mockRestore();
+    prisma.exam.findFirst.mockResolvedValue(examRow());
+    prisma.examGroup.findMany.mockResolvedValue([{ id: 30 }, { id: 40 }]);
+    prisma.member.findMany.mockResolvedValue([
+      {
+        id: 1,
+        memberCode: 'FE-00001',
+        firstName: 'Abebe',
+        fatherName: 'Kebede',
+        grandfatherName: null,
+      },
+    ]);
+    // The mark sheet returned afterwards.
+    prisma.examCandidate.findMany.mockResolvedValue([]);
+    // Before: in group 30 (number 1), እንቅስቃሴ 30. After: ዜማ 50 too.
+    prisma.examCandidate.findMany
+      .mockResolvedValueOnce([{ memberId: 1 }]) // is a candidate (validation)
+      .mockResolvedValueOnce([{ memberId: 1, groupId: 30 }]) // before
+      .mockResolvedValueOnce([{ memberId: 1, groupId: 30 }]); // after
+    prisma.examMark.findMany
+      .mockResolvedValueOnce([{ partId: 1, memberId: 1, score: 30 }])
+      .mockResolvedValueOnce([
+        { partId: 1, memberId: 1, score: 30 },
+        { partId: 2, memberId: 1, score: 50 },
+      ]);
+    audit.record.mockClear();
+    await service.setMarks(9, { marks: [{ partId: 2, memberId: 1, score: 50 }] }, office);
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity: 'Exam',
+        changes: {
+          rows: [{ row: 'FE-00001 · Abebe Kebede', diff: { ዜማ: { from: null, to: 50 } } }],
+        },
+      }),
+    );
   });
 });

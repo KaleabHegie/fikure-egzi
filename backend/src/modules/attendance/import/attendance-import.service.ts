@@ -1,4 +1,10 @@
 import {
+  AUDIT_MEMBER,
+  auditRow,
+  auditRows,
+  memberRowName,
+} from '../../../common/utils/audit-diff.js';
+import {
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -266,6 +272,17 @@ export class AttendanceImportService {
         })
       ).map((m) => m.id),
     );
+    // Each member's mark before, and who they are, for the audit trail.
+    const ids = rows.map((r) => r.memberId);
+    const [beforeRows, people] = await Promise.all([
+      this.prisma.attendanceRecord.findMany({
+        where: { sessionId, memberId: { in: ids } },
+        select: { memberId: true, status: true, note: true },
+      }),
+      this.prisma.member.findMany({ where: { id: { in: ids } }, select: AUDIT_MEMBER }),
+    ]);
+    const before = new Map(beforeRows.map((b) => [b.memberId, b]));
+    const person = new Map(people.map((m) => [m.id, m]));
     await this.prisma.$transaction(
       async (tx) => {
         for (const r of rows) {
@@ -289,7 +306,20 @@ export class AttendanceImportService {
             action: 'UPDATE',
             entity: 'AttendanceSession',
             entityId: sessionId,
-            changes: { importedRecords: rows.length },
+            changes: {
+              importedRecords: rows.length,
+              rows: auditRows(
+                rows.map((r) => {
+                  const b = before.get(r.memberId);
+                  const m = person.get(r.memberId);
+                  return auditRow(
+                    m ? memberRowName(m) : `#${r.memberId}`,
+                    b ? { status: b.status, note: b.note } : null,
+                    { status: r.status, note: r.note },
+                  );
+                }),
+              ),
+            },
           },
           tx,
         );
@@ -550,8 +580,9 @@ export class AttendanceImportService {
     const now = new Date();
     await this.prisma.$transaction(
       async (tx) => {
+        const made: { id: number; title: string; startsAt: Date }[] = [];
         for (const s of fresh) {
-          await tx.attendanceSession.create({
+          const created = await tx.attendanceSession.create({
             // Sessions still to come close themselves at their end time.
             data: {
               ...s.data!,
@@ -560,13 +591,23 @@ export class AttendanceImportService {
               autoClose: s.data!.endsAt > now,
             },
           });
+          made.push(created);
         }
         await this.audit.record(
           {
             userId,
             action: 'CREATE',
             entity: 'AttendanceImport',
-            changes: { created: fresh.length, skipped: p.sessions.length - fresh.length },
+            changes: {
+              created: fresh.length,
+              skipped: p.sessions.length - fresh.length,
+              // Every session the file created.
+              rows: auditRows(
+                made.map((m) =>
+                  auditRow(`#${m.id} · ${m.title}`, null, { title: m.title, startsAt: m.startsAt }),
+                ),
+              ),
+            },
           },
           tx,
         );

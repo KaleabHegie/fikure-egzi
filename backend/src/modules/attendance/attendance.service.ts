@@ -13,7 +13,15 @@ import {
   memberScopeWhere,
 } from '../../common/auth/department-scope.js';
 import { withinEditWindow } from '../../common/auth/edit-window.js';
-import { auditDiff, auditSnapshot } from '../../common/utils/audit-diff.js';
+import {
+  AUDIT_MEMBER,
+  type AuditRow,
+  auditDiff,
+  auditRow,
+  auditRows,
+  auditSnapshot,
+  memberRowName,
+} from '../../common/utils/audit-diff.js';
 import { PERMISSIONS } from '../../common/auth/permissions.js';
 import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
@@ -64,6 +72,26 @@ const MEMBER_SUMMARY = {
   photoPath: true,
   updatedAt: true,
 } satisfies Prisma.MemberSelect;
+
+/** A member's mark as the audit trail shows it (before and after a change). */
+const markAudit = (
+  r: {
+    status: AttendanceStatus;
+    note: string | null;
+    checkedInAt?: Date | null;
+    method?: AttendanceMethod;
+    vestmentTakenAt?: Date | null;
+    vestmentReturnedAt?: Date | null;
+  } | null,
+) =>
+  r && {
+    status: r.status,
+    note: r.note,
+    checkedInAt: r.checkedInAt ?? null,
+    method: r.method ?? null,
+    vestmentTakenAt: r.vestmentTakenAt ?? null,
+    vestmentReturnedAt: r.vestmentReturnedAt ?? null,
+  };
 type MemberRow = Prisma.MemberGetPayload<{ select: typeof MEMBER_SUMMARY }>;
 const toSummary = ({ photoPath, ...m }: MemberRow) => ({ ...m, hasPhoto: photoPath !== null });
 
@@ -424,10 +452,17 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     if (claimed.count === 0) return;
     let absent = 0;
     let excusedCount = 0;
+    let unmarked: {
+      id: number;
+      memberCode: string;
+      firstName: string;
+      fatherName: string;
+      grandfatherName: string | null;
+    }[] = [];
     if (isRegular(session.kind)) {
-      const unmarked = await tx.member.findMany({
+      unmarked = await tx.member.findMany({
         where: { ...rosterWhere(session), attendance: { none: { sessionId: session.id } } },
-        select: { id: true },
+        select: AUDIT_MEMBER,
       });
       excusedCount = unmarked.filter((m) => excused.has(m.id)).length;
       absent = unmarked.length - excusedCount;
@@ -452,10 +487,21 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         entity: 'AttendanceSession',
         entityId: session.id,
         changes: {
-          closed: true,
+          diff: {
+            status: { from: AttendanceSessionStatus.OPEN, to: AttendanceSessionStatus.CLOSED },
+          },
           absent,
           ...(excusedCount > 0 && { excused: excusedCount }),
           ...(automatic && { automatic: true }),
+          // Everyone the closing marked: not marked before, Absent or Excused now.
+          rows: auditRows(
+            unmarked.map((m) =>
+              auditRow(memberRowName(m), null, {
+                status: excused.has(m.id) ? AttendanceStatus.EXCUSED : AttendanceStatus.ABSENT,
+                note: excused.get(m.id) ?? null,
+              }),
+            ),
+          ),
         },
       },
       tx,
@@ -474,7 +520,11 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
       action: 'UPDATE',
       entity: 'AttendanceSession',
       entityId: id,
-      changes: { reopened: true },
+      changes: {
+        diff: {
+          status: { from: AttendanceSessionStatus.CLOSED, to: AttendanceSessionStatus.OPEN },
+        },
+      },
     });
     return this.findOne(id, scope);
   }
@@ -552,7 +602,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     if (!(await this.isInRoster(session, member.id))) {
       return { member: toSummary(member), record: null, alreadyRecorded: false, inRoster: false };
     }
-    return { member: toSummary(member), ...(await this.checkIn(session, member.id, userId)) };
+    return { member: toSummary(member), ...(await this.checkIn(session, member, userId)) };
   }
 
   /** Sessions a scanner at the door records into: every session of today still open. */
@@ -594,7 +644,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
           startsAt: session.startsAt,
           endsAt: session.endsAt,
         },
-        ...(await this.checkIn(session, member.id, userId)),
+        ...(await this.checkIn(session, member, userId)),
       });
     }
     return { member: toSummary(member), marks, running: sessions.length };
@@ -617,7 +667,12 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Records a scanned roster member (once: a second scan keeps the first check-in). */
-  private async checkIn(session: SessionRow, memberId: number, userId: number) {
+  private async checkIn(
+    session: SessionRow,
+    member: { id: number } & Parameters<typeof memberRowName>[0],
+    userId: number,
+  ) {
+    const memberId = member.id;
     const existing = await this.prisma.attendanceRecord.findUnique({
       where: { sessionId_memberId: { sessionId: session.id, memberId } },
     });
@@ -657,7 +712,35 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         recordedById: userId,
       },
     });
+    await this.auditMarks(
+      session.id,
+      userId,
+      [auditRow(memberRowName(member), markAudit(existing), markAudit(record))],
+      { scanned: true },
+    );
     return { record: recordView(record), alreadyRecorded: false, inRoster: true };
+  }
+
+  /** One audit entry for the session: each member's mark before and after. */
+  private async auditMarks(
+    sessionId: number,
+    userId: number | null,
+    rows: (AuditRow | null)[],
+    extra: Record<string, Prisma.InputJsonValue> = {},
+    tx?: Prisma.TransactionClient,
+  ) {
+    const list = auditRows(rows);
+    if (list.length === 0 && Object.keys(extra).length === 0) return;
+    await this.audit.record(
+      {
+        userId,
+        action: 'UPDATE',
+        entity: 'AttendanceSession',
+        entityId: sessionId,
+        changes: { ...extra, ...(list.length > 0 && { rows: list }) },
+      },
+      tx,
+    );
   }
 
   /** Manual mark from the roster checklist. */
@@ -678,10 +761,13 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     }
     const member = await this.prisma.member.findFirst({
       where: { id: memberId, deletedAt: null },
-      select: { id: true },
+      select: AUDIT_MEMBER,
     });
     if (!member) throw new NotFoundException(`Member ${memberId} not found`);
     const inRoster = await this.isInRoster(session, memberId);
+    const before = await this.prisma.attendanceRecord.findUnique({
+      where: { sessionId_memberId: { sessionId: id, memberId } },
+    });
     const record = await this.prisma.attendanceRecord.upsert({
       where: { sessionId_memberId: { sessionId: id, memberId } },
       create: {
@@ -696,6 +782,9 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
       // A scanned check-in time is kept if the status is only being corrected (e.g. Present → Late).
       update: { status: dto.status, note: dto.note ?? null, recordedById: userId },
     });
+    await this.auditMarks(id, userId, [
+      auditRow(memberRowName(member), markAudit(before), markAudit(record)),
+    ]);
     return recordView(record);
   }
 
@@ -704,6 +793,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     memberId: number,
     scope: DepartmentScope,
     access: DayAccess = 'any',
+    userId: number | null = null,
   ): Promise<void> {
     assertDay(addisDateIso((await this.openSession(id, scope)).startsAt), access);
     // Clearing the mark would lose the note that they still have a vestment.
@@ -715,7 +805,16 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         { field: 'status', messages: ['attendance.vestments.returnFirst'] },
       ]);
     }
+    const before = await this.prisma.attendanceRecord.findUnique({
+      where: { sessionId_memberId: { sessionId: id, memberId } },
+      include: { member: { select: AUDIT_MEMBER } },
+    });
     await this.prisma.attendanceRecord.deleteMany({ where: { sessionId: id, memberId } });
+    if (before) {
+      await this.auditMarks(id, userId, [
+        auditRow(memberRowName(before.member), markAudit(before), null),
+      ]);
+    }
   }
 
   /**
@@ -738,6 +837,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     }
     const record = await this.prisma.attendanceRecord.findUnique({
       where: { sessionId_memberId: { sessionId: id, memberId } },
+      include: { member: { select: AUDIT_MEMBER } },
     });
     const attended =
       record?.status === AttendanceStatus.PRESENT || record?.status === AttendanceStatus.LATE;
@@ -769,6 +869,9 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
             }
           : { vestmentReturnedAt: now, vestmentReturnedById: userId };
     const updated = await this.prisma.attendanceRecord.update({ where: { id: record.id }, data });
+    await this.auditMarks(id, userId, [
+      auditRow(memberRowName(record.member), markAudit(record), markAudit(updated)),
+    ]);
     return recordView(updated);
   }
 

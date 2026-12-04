@@ -10,9 +10,10 @@ type Fn = (...args: unknown[]) => Promise<unknown>;
 describe('AttendanceService.setVestment (ልብሰ ስብሐት)', () => {
   const findUnique = jest.fn<Fn>();
   const update = jest.fn<Fn>();
+  const audit = { record: jest.fn<Fn>() };
   const service = new AttendanceService(
     { attendanceRecord: { findUnique, update } } as unknown as PrismaService,
-    {} as AuditService,
+    audit as unknown as AuditService,
     {} as LatePermissionsService,
   );
   const session = (vestments: boolean) =>
@@ -29,6 +30,13 @@ describe('AttendanceService.setVestment (ልብሰ ስብሐት)', () => {
     vestmentTakenAt: takenAt,
     vestmentTakenById: takenAt ? 2 : null,
     vestmentReturnedAt: null,
+    member: {
+      id: 7,
+      memberCode: 'FE-00007',
+      firstName: 'Abebe',
+      fatherName: 'Kebede',
+      grandfatherName: null,
+    },
   });
 
   beforeEach(() => {
@@ -46,6 +54,23 @@ describe('AttendanceService.setVestment (ልብሰ ስብሐት)', () => {
       vestmentTakenAt: Date | null;
     };
     expect(out.vestmentTakenAt).toBeInstanceOf(Date);
+    // The audit trail has the member's vestment before (none) and after (taken).
+    expect(audit.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        entity: 'AttendanceSession',
+        changes: {
+          rows: [
+            {
+              row: 'FE-00007 · Abebe Kebede',
+              diff: expect.objectContaining({
+                vestmentTakenAt: { from: null, to: expect.any(String) },
+              }),
+            },
+          ],
+        },
+      }),
+      undefined,
+    );
     expect(update).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ vestmentTakenById: 5, vestmentReturnedAt: null }),

@@ -4,7 +4,14 @@ import { assertInScope, inScope } from '../../common/auth/department-scope.js';
 import { PERMISSIONS } from '../../common/auth/permissions.js';
 import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
 import { Paginated } from '../../common/pagination/paginated.js';
-import { auditDiff, auditSnapshot } from '../../common/utils/audit-diff.js';
+import {
+  AUDIT_MEMBER,
+  auditDiff,
+  auditRow,
+  auditRows,
+  auditSnapshot,
+  memberRowName,
+} from '../../common/utils/audit-diff.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
 import { dateOnly, today } from '../../common/utils/dates.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -471,12 +478,31 @@ export class CoursesService {
         }
       }
     });
+    const now = await this.prisma.courseAssessment.findMany({
+      where: { offeringId: id },
+      select: { id: true, name: true, maxScore: true },
+    });
+    const assessment = (a: { name: string; maxScore: unknown }) => ({
+      name: a.name,
+      maxScore: Number(a.maxScore),
+    });
+    const after = new Map(now.map((a) => [a.id, a]));
+    const was = new Set(run.assessments.map((a) => a.id));
     await this.audit.record({
       userId: actor.id,
       action: 'UPDATE',
       entity: 'CourseOffering',
       entityId: id,
-      changes: { assessments: dto.assessments.map((a) => `${a.name} (${a.maxScore})`) },
+      changes: {
+        // Each assessment before and after; a removed one took its marks with it.
+        rows: auditRows([
+          ...run.assessments.map((a) => {
+            const n = after.get(a.id);
+            return auditRow(n?.name ?? a.name, assessment(a), n ? assessment(n) : null);
+          }),
+          ...now.filter((a) => !was.has(a.id)).map((a) => auditRow(a.name, null, assessment(a))),
+        ]),
+      },
     });
     return this.findOffering(id, actor);
   }
@@ -572,6 +598,7 @@ export class CoursesService {
       throw new ValidationFailedException([{ field: 'scores', messages: [...new Set(problems)] }]);
     }
 
+    const before = await this.scoreState(run, memberIds);
     await this.prisma.$transaction(
       dto.scores.map((s) =>
         s.score === null
@@ -592,14 +619,50 @@ export class CoursesService {
             }),
       ),
     );
+    const after = await this.scoreState(run, memberIds);
     await this.audit.record({
       userId: actor.id,
       action: 'UPDATE',
       entity: 'CourseOffering',
       entityId: id,
-      changes: { marks: dto.scores.length },
+      changes: {
+        // Each student's marks before and after.
+        rows: auditRows(
+          [...before].map(([memberId, b]) =>
+            auditRow(b.name, b.values, after.get(memberId)?.values ?? null),
+          ),
+        ),
+      },
     });
     return this.gradebook(id, actor);
+  }
+
+  /** Students as the audit trail shows them: their name and their mark in each assessment. */
+  private async scoreState(
+    run: { assessments: { id: number; name: string }[] },
+    memberIds: number[],
+  ) {
+    const ids = [...new Set(memberIds)];
+    const [people, scores] = await Promise.all([
+      this.prisma.member.findMany({ where: { id: { in: ids } }, select: AUDIT_MEMBER }),
+      this.prisma.courseScore.findMany({
+        where: { memberId: { in: ids }, assessmentId: { in: run.assessments.map((a) => a.id) } },
+        select: { assessmentId: true, memberId: true, score: true },
+      }),
+    ]);
+    const name = new Map(run.assessments.map((a) => [a.id, a.name]));
+    const out = new Map<number, { name: string; values: Record<string, number | null> }>();
+    for (const m of people) {
+      out.set(m.id, {
+        name: memberRowName(m),
+        values: Object.fromEntries(run.assessments.map((a) => [a.name, null])),
+      });
+    }
+    for (const sc of scores) {
+      const row = out.get(sc.memberId);
+      if (row) row.values[name.get(sc.assessmentId)!] = Number(sc.score);
+    }
+    return out;
   }
 
   /** Checks that the actor may create or import marks for this run. */

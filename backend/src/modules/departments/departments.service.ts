@@ -1,7 +1,7 @@
 import { assertInScope, type DepartmentScope } from '../../common/auth/department-scope.js';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
-import { auditDiff, auditSnapshot } from '../../common/utils/audit-diff.js';
+import { auditDiff, auditRow, auditRows, auditSnapshot } from '../../common/utils/audit-diff.js';
 import { DepartmentRole } from '../../generated/prisma/enums.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -219,7 +219,8 @@ export class DepartmentsService {
   async reorder(parentId: number | null, ids: number[], userId: number): Promise<void> {
     const siblings = await this.prisma.department.findMany({
       where: { parentId },
-      select: { id: true },
+      select: { id: true, nameAm: true },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
     const expected = siblings.map((s) => s.id).sort((a, b) => a - b);
     const given = [...new Set(ids)].sort((a, b) => a - b);
@@ -240,7 +241,15 @@ export class DepartmentsService {
       userId,
       action: 'UPDATE',
       entity: 'Department',
-      changes: { reordered: ids },
+      // Each department's place in the list before and after.
+      changes: {
+        rows: auditRows(
+          ids.map((id, i) => {
+            const was = siblings.findIndex((d) => d.id === id);
+            return auditRow(siblings[was]!.nameAm, { position: was + 1 }, { position: i + 1 });
+          }),
+        ),
+      },
     });
   }
 

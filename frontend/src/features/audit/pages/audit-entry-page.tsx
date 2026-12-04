@@ -1,4 +1,5 @@
-import { ArrowRight, Info } from 'lucide-react'
+import { ArrowRight, Info, Search } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useParams } from 'react-router'
 import { ErrorState } from '@/components/common/states'
@@ -8,7 +9,9 @@ import { formatDateTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuditEntry } from '../api'
 import { ACTION_STYLES, ROUTES, useAuditFormat } from '../format'
-import { AUDIT_ACTIONS, type AuditDetail, type AuditFieldChange } from '../types'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { AUDIT_ACTIONS, type AuditDetail, type AuditFieldChange, type AuditRow } from '../types'
 
 type Changes = Record<string, unknown>
 const isObject = (v: unknown): v is Changes => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -42,12 +45,12 @@ function Values({ values, entry }: { values: Changes; entry: AuditDetail }) {
 }
 
 /** Field · before → after, one row per changed field. */
-function Diff({ diff, entry }: { diff: Record<string, AuditFieldChange>; entry: AuditDetail }) {
+function Diff({ diff, entry, header = true }: { diff: Record<string, AuditFieldChange>; entry: AuditDetail; header?: boolean }) {
   const { t } = useTranslation()
   const { field, value } = useAuditFormat()
   return (
     <div>
-      <div className="hidden border-b px-5 py-2 text-xs text-muted-foreground sm:grid sm:grid-cols-[14rem_1fr_1.25rem_1fr] sm:gap-4">
+      <div className={cn('hidden border-b px-5 py-2 text-xs text-muted-foreground sm:gap-4', header && 'sm:grid sm:grid-cols-[14rem_1fr_1.25rem_1fr]')}>
         <span>{t('audit.entry.field')}</span>
         <span>{t('audit.entry.before')}</span>
         <span />
@@ -77,6 +80,87 @@ function Diff({ diff, entry }: { diff: Record<string, AuditFieldChange>; entry: 
   )
 }
 
+const isRow = (r: unknown): r is AuditRow =>
+  isObject(r) && typeof r.row === 'string' && isObject(r.diff)
+
+const PAGE = 50
+
+/**
+ * Many records changed by one action (everyone a scan, a closing or an import
+ * marked, each candidate given marks…): each one by name, with every field
+ * before and after. Searchable, and shown 50 at a time.
+ */
+function Rows({ rows, entry }: { rows: AuditRow[]; entry: AuditDetail }) {
+  const { t } = useTranslation()
+  const [search, setSearch] = useState('')
+  const [limit, setLimit] = useState(PAGE)
+  const term = search.trim().toLocaleLowerCase()
+  const shown = term ? rows.filter((r) => r.row.toLocaleLowerCase().includes(term)) : rows
+  const added = rows.filter((r) => r.change === 'added').length
+  const removed = rows.filter((r) => r.change === 'removed').length
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-5">
+        <p className="flex-1 text-sm text-muted-foreground">
+          {t('audit.entry.rowsSummary', { count: rows.length })}
+          {added > 0 && ` · ${t('audit.entry.rowsAdded', { count: added })}`}
+          {removed > 0 && ` · ${t('audit.entry.rowsRemoved', { count: removed })}`}
+        </p>
+        {rows.length > 10 && (
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setLimit(PAGE)
+              }}
+              placeholder={t('audit.entry.searchRows')}
+              aria-label={t('audit.entry.searchRows')}
+              className="pl-8"
+            />
+          </div>
+        )}
+      </div>
+      <div className="hidden border-b px-5 py-2 text-xs text-muted-foreground sm:grid sm:grid-cols-[14rem_1fr_1.25rem_1fr] sm:gap-4">
+        <span>{t('audit.entry.field')}</span>
+        <span>{t('audit.entry.before')}</span>
+        <span />
+        <span>{t('audit.entry.after')}</span>
+      </div>
+      <ul className="divide-y">
+        {shown.slice(0, limit).map((r, i) => (
+          <li key={`${r.row}-${i}`}>
+            <p className="flex flex-wrap items-center gap-2 bg-muted/40 px-4 py-2 text-sm font-semibold sm:px-5">
+              {r.row}
+              {r.change && (
+                <span
+                  className={cn(
+                    'rounded-full px-2 text-[11px] font-medium',
+                    r.change === 'added' ? 'bg-success/12 text-success' : 'bg-destructive/10 text-destructive',
+                  )}
+                >
+                  {t(`audit.entry.${r.change}`)}
+                </span>
+              )}
+            </p>
+            {Object.keys(r.diff).length > 0 && <Diff diff={r.diff} entry={entry} header={false} />}
+          </li>
+        ))}
+        {shown.length === 0 && <li className="px-4 py-6 text-center text-sm text-muted-foreground">{t('audit.entry.noRowMatch')}</li>}
+      </ul>
+      {shown.length > limit && (
+        <div className="border-t p-3 text-center">
+          <Button variant="outline" size="sm" onClick={() => setLimit(shown.length)}>
+            {t('audit.entry.showAll', { count: shown.length })}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** One audit entry in full: who, when, from where, about what, and every value recorded. */
 export function AuditEntryPage() {
   const { t, i18n } = useTranslation()
@@ -101,7 +185,8 @@ export function AuditEntryPage() {
   const before = isObject(changes.before) ? changes.before : null
   const after = isObject(changes.after) ? changes.after : null
   const fields = Array.isArray(changes.fields) ? changes.fields.map(String) : []
-  const other = Object.fromEntries(Object.entries(changes).filter(([k]) => !['diff', 'before', 'after', 'fields'].includes(k)))
+  const rows = Array.isArray(changes.rows) ? changes.rows.filter(isRow) : []
+  const other = Object.fromEntries(Object.entries(changes).filter(([k]) => !['diff', 'before', 'after', 'fields', 'rows'].includes(k)))
   // Entries from before values were kept: only the names of the changed fields.
   const oldStyle = !diff && fields.length > 0
   const name = e.target ? (i18n.language === 'en' ? e.target.en : e.target.am) : null
@@ -167,6 +252,11 @@ export function AuditEntryPage() {
           <Diff diff={diff} entry={e} />
         </Section>
       )}
+      {rows.length > 0 && (
+        <Section title={t('audit.entry.rows')}>
+          <Rows rows={rows} entry={e} />
+        </Section>
+      )}
       {oldStyle && (
         <Section title={t('audit.entry.changes')}>
           <div className="space-y-2 p-4 sm:p-5">
@@ -193,7 +283,7 @@ export function AuditEntryPage() {
           <Values values={other} entry={e} />
         </Section>
       )}
-      {!diff && !oldStyle && !after && !before && Object.keys(other).length === 0 && (
+      {!diff && !oldStyle && !after && !before && rows.length === 0 && Object.keys(other).length === 0 && (
         <p className="rounded-xl border bg-card px-4 py-6 text-center text-sm text-muted-foreground">{t('audit.entry.nothing')}</p>
       )}
     </div>

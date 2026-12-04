@@ -1,3 +1,4 @@
+import { auditValue } from '../../common/utils/audit-diff.js';
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -60,6 +61,7 @@ export class SettingsService {
       (key) => [key, dto[key]!] as const,
     );
     if (changes.length > 0) {
+      const before = await this.all();
       await this.prisma.$transaction(async (tx) => {
         for (const [key, value] of changes) {
           await tx.appSetting.upsert({
@@ -73,7 +75,15 @@ export class SettingsService {
             userId,
             action: 'UPDATE',
             entity: 'Settings',
-            changes: Object.fromEntries(changes),
+            // Each setting before and after.
+            changes: {
+              diff: Object.fromEntries(
+                changes.map(([key, value]) => [
+                  key,
+                  { from: auditValue(before[key]), to: auditValue(value) },
+                ]),
+              ),
+            },
             ipAddress,
           },
           tx,

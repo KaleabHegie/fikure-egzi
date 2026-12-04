@@ -237,7 +237,7 @@ export class AssetsService {
         action: 'UPDATE',
         entity: ENTITY,
         entityId: id,
-        changes: { fields: ['photo'] },
+        changes: { diff: { photo: { from: Boolean(previous), to: true } } },
       });
       if (previous) await this.storage.remove(previous).catch(() => undefined);
       return toAsset(row);
@@ -260,7 +260,7 @@ export class AssetsService {
       action: 'UPDATE',
       entity: ENTITY,
       entityId: id,
-      changes: { fields: ['photo'], removed: true },
+      changes: { diff: { photo: { from: Boolean(photoPath), to: false } } },
     });
     return toAsset(row);
   }

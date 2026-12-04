@@ -1,7 +1,7 @@
 import { assertInScope, type DepartmentScope } from '../../common/auth/department-scope.js';
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
-import { auditDiff, auditSnapshot } from '../../common/utils/audit-diff.js';
+import { auditDiff, auditRow, auditRows, auditSnapshot } from '../../common/utils/audit-diff.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -149,7 +149,7 @@ export class ClassesService {
   async reorderTypes(ids: number[], userId: number, scope: DepartmentScope = null): Promise<void> {
     const existing = await this.prisma.classType.findMany({
       where: scope === null ? {} : { departmentId: { in: scope } },
-      select: { id: true, sortOrder: true },
+      select: { id: true, sortOrder: true, nameAm: true },
       orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
     this.assertSameSet(
@@ -166,7 +166,15 @@ export class ClassesService {
       userId,
       action: 'UPDATE',
       entity: 'ClassType',
-      changes: { reordered: ids },
+      // Each class's place in the list before and after.
+      changes: {
+        rows: auditRows(
+          ids.map((id, i) => {
+            const was = existing.findIndex((t) => t.id === id);
+            return auditRow(existing[was]!.nameAm, { position: was + 1 }, { position: i + 1 });
+          }),
+        ),
+      },
     });
   }
 
@@ -186,6 +194,10 @@ export class ClassesService {
       pledgeEn: dto.pledgeEn ?? null,
       updatedById: userId,
     };
+    const before = await this.prisma.classAgreement.findUnique({
+      where: { classTypeId },
+      select: AGREEMENT_SELECT,
+    });
     const agreement = await this.prisma.classAgreement.upsert({
       where: { classTypeId },
       create: { ...data, classTypeId },
@@ -197,7 +209,7 @@ export class ClassesService {
       action: 'UPDATE',
       entity: 'ClassAgreement',
       entityId: agreement.id,
-      changes: { classTypeId },
+      changes: { classTypeId, ...auditDiff(before, agreement, dto) },
     });
     return agreement;
   }
@@ -302,7 +314,8 @@ export class ClassesService {
     await this.findType(classTypeId, scope);
     const existing = await this.prisma.classGrade.findMany({
       where: { classTypeId },
-      select: { id: true },
+      select: { id: true, nameAm: true },
+      orderBy: [{ sortOrder: 'asc' }, { id: 'asc' }],
     });
     this.assertSameSet(
       ids,
@@ -318,7 +331,15 @@ export class ClassesService {
       action: 'UPDATE',
       entity: 'ClassType',
       entityId: classTypeId,
-      changes: { reorderedGrades: ids },
+      // Each level's place in the list before and after.
+      changes: {
+        rows: auditRows(
+          ids.map((id, i) => {
+            const was = existing.findIndex((g) => g.id === id);
+            return auditRow(existing[was]!.nameAm, { position: was + 1 }, { position: i + 1 });
+          }),
+        ),
+      },
     });
   }
 

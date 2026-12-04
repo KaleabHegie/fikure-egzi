@@ -152,6 +152,18 @@ export class AuditLogService {
               take(field, (change as Record<string, unknown>).to);
             }
           }
+        } else if (key === 'rows' && Array.isArray(value)) {
+          // Many records changed at once: each row's fields before and after.
+          for (const r of value) {
+            const diff = r && typeof r === 'object' && !Array.isArray(r) ? r.diff : null;
+            if (!diff || typeof diff !== 'object' || Array.isArray(diff)) continue;
+            for (const [field, change] of Object.entries(diff)) {
+              if (change && typeof change === 'object' && !Array.isArray(change)) {
+                take(field, (change as Record<string, unknown>).from);
+                take(field, (change as Record<string, unknown>).to);
+              }
+            }
+          }
         } else if ((key === 'before' || key === 'after') && value && typeof value === 'object') {
           for (const [field, v] of Object.entries(value)) take(field, v);
         } else {

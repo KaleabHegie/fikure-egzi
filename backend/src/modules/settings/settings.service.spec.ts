@@ -31,10 +31,12 @@ describe('SettingsService', () => {
   it('sees a change made here straight away', async () => {
     findMany.mockResolvedValueOnce([{ key: 'selfRegistration', value: true }]);
     await service.get('selfRegistration');
+    // Updating reads the values before (for the audit trail), then after.
+    findMany.mockResolvedValueOnce([{ key: 'selfRegistration', value: true }]);
     findMany.mockResolvedValueOnce([{ key: 'selfRegistration', value: false }]);
     await service.update({ selfRegistration: false }, 1, null);
     await expect(service.get('selfRegistration')).resolves.toBe(false);
-    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(findMany).toHaveBeenCalledTimes(3);
   });
 
   it('defaults to closed when nothing is stored', async () => {

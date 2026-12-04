@@ -88,3 +88,61 @@ export function auditSnapshot(
   }
   return out;
 }
+
+/**
+ * One of the many records a single action changed (a member's mark, an exam
+ * part, someone added to a group): which one, in words, and each of its
+ * fields before and after. `change` says the record was added or removed
+ * rather than changed.
+ */
+export type AuditRow = {
+  row: string;
+  change?: 'added' | 'removed';
+  diff: Record<string, AuditFieldChange>;
+};
+
+/**
+ * A row for `changes.rows`: every field that differs between the record
+ * before (null = it did not exist) and after (null = it is gone), or null
+ * when nothing changed.
+ */
+export function auditRow(
+  row: string,
+  before: object | null | undefined,
+  after: object | null | undefined,
+): AuditRow | null {
+  const b = (before ?? {}) as Record<string, unknown>;
+  const a = (after ?? {}) as Record<string, unknown>;
+  const diff: Record<string, AuditFieldChange> = {};
+  for (const key of new Set([...Object.keys(b), ...Object.keys(a)])) {
+    if (SECRET.test(key) || BOOKKEEPING.has(key)) continue;
+    const from = auditValue(b[key]);
+    const to = auditValue(a[key]);
+    if (!same(from, to)) diff[key] = { from, to };
+  }
+  if (Object.keys(diff).length === 0) return null;
+  const change = !before ? 'added' : !after ? 'removed' : undefined;
+  return { row, ...(change && { change }), diff };
+}
+
+/** The rows that changed, for `changes.rows` (nothing-changed rows left out). */
+export const auditRows = (rows: (AuditRow | null)[]): AuditRow[] =>
+  rows.filter((r): r is AuditRow => r !== null);
+
+/** What the audit's member fields select, to name a member in a row. */
+export const AUDIT_MEMBER = {
+  id: true,
+  memberCode: true,
+  firstName: true,
+  fatherName: true,
+  grandfatherName: true,
+} as const;
+
+/** "FE-00042 · Abebe Kebede Alemu": a member as a row of the audit trail. */
+export const memberRowName = (m: {
+  memberCode: string;
+  firstName: string;
+  fatherName: string;
+  grandfatherName?: string | null;
+}) =>
+  `${m.memberCode} · ${[m.firstName, m.fatherName, m.grandfatherName].filter(Boolean).join(' ')}`;

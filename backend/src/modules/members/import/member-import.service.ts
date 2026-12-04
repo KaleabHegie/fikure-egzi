@@ -1,3 +1,4 @@
+import { memberRowName } from '../../../common/utils/audit-diff.js';
 import { Injectable, UnprocessableEntityException } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -608,9 +609,11 @@ export class MemberImportService {
     const created = await this.prisma.$transaction(
       async (tx) => {
         const ids: number[] = [];
+        const added: string[] = [];
         for (const row of importable) {
           const member = await this.members.create(row.dto!, userId, ipAddress, tx);
           ids.push(member.id);
+          added.push(memberRowName(member));
           if (row.department) {
             const joinedAt = dateOnly(row.dto!.joinedAt ?? todayIso());
             await tx.departmentMembership.create({
@@ -635,7 +638,12 @@ export class MemberImportService {
             userId,
             action: 'CREATE',
             entity: 'MemberImport',
-            changes: skipped > 0 ? { count: ids.length, skipped } : { count: ids.length },
+            changes: {
+              count: ids.length,
+              ...(skipped > 0 && { skipped }),
+              // Every member the file added (each also has its own entry with all the details).
+              rows: added.map((row) => ({ row, change: 'added', diff: {} })),
+            },
             ipAddress,
           },
           tx,

@@ -159,7 +159,7 @@ export class AttendanceController {
     @Param('memberId', ParseIntPipe) memberId: number,
     @CurrentUser() user: AuthenticatedUser,
   ) {
-    return this.attendance.unmark(id, memberId, user.departmentIds, dayAccess(user));
+    return this.attendance.unmark(id, memberId, user.departmentIds, dayAccess(user), user.id);
   }
 
   @Get('reports/top-attendance')

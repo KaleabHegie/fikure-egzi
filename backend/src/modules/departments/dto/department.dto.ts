@@ -77,7 +77,9 @@ export class UpdateDepartmentDto extends PartialType(
 
 /** A department head creates a child and appoints one of their roster as its first head. */
 export class CreateSubDepartmentDto extends OmitType(CreateDepartmentDto, ['parentId'] as const) {
-  @ApiProperty({ description: 'A current member of the parent department who will lead the new sub-department' })
+  @ApiProperty({
+    description: 'A current member of the parent department who will lead the new sub-department',
+  })
   @IsInt()
   @Min(1)
   headMemberId: number;

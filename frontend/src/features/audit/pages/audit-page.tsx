@@ -49,6 +49,21 @@ function useDetails() {
         }
         if (key === 'fields') return diff || !Array.isArray(v) ? [] : [t('audit.changedFields', { fields: v.map((f) => field(String(f), e.entity)).join(sep) })]
         if (key === 'before' || key === 'after') return []
+        // Many records: how many, and the first one's change, e.g. "FE-00004 · …: Status: — → Present".
+        if (key === 'rows' && Array.isArray(v)) {
+          const first = v[0] as { row?: string; diff?: Record<string, { from?: unknown; to: unknown }> } | undefined
+          const change = first?.diff
+            ? Object.entries(first.diff)
+                .slice(0, 2)
+                .map(([f, ch]) => `${field(f, e.entity)}: ${value(ch.from, f)} → ${value(ch.to, f)}`)
+                .join(sep)
+            : ''
+          return [
+            v.length === 1 && first?.row
+              ? `${first.row}${change ? ` — ${change}` : ''}`
+              : `${t('audit.rowsChanged', { count: v.length })}${first?.row ? ` (${first.row}${change ? ` — ${change}` : ''}…)` : ''}`,
+          ]
+        }
         return [`${field(key, e.entity)}: ${typeof v === 'object' && v !== null && !Array.isArray(v) ? JSON.stringify(v) : value(v, key)}`]
       })
       .join(' · ')

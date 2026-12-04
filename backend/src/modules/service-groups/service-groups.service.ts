@@ -10,7 +10,14 @@ import {
   memberScopeWhere,
 } from '../../common/auth/department-scope.js';
 import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
-import { auditDiff, auditSnapshot } from '../../common/utils/audit-diff.js';
+import {
+  AUDIT_MEMBER,
+  auditDiff,
+  auditRow,
+  auditRows,
+  auditSnapshot,
+  memberRowName,
+} from '../../common/utils/audit-diff.js';
 import { dateOnly } from '../../common/utils/dates.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { MembershipStatus } from '../../generated/prisma/enums.js';
@@ -293,6 +300,7 @@ export class ServiceGroupsService {
         { field: 'memberIds', messages: [`Unknown member(s): ${missing.join(', ')}`] },
       ]);
     }
+    const before = await this.placementState(group.termId, ids);
     await this.prisma.$transaction(async (tx) => {
       await tx.serviceGroupMember.deleteMany({
         where: { termId: group.termId, memberId: { in: ids } },
@@ -311,7 +319,7 @@ export class ServiceGroupsService {
       action: 'UPDATE',
       entity: 'ServiceGroup',
       entityId: groupId,
-      changes: { added: ids },
+      changes: { rows: await this.placementRows(group.termId, before) },
     });
     return { assigned: ids.length };
   }
@@ -322,14 +330,15 @@ export class ServiceGroupsService {
     userId: number,
     scope: DepartmentScope = null,
   ): Promise<void> {
-    await this.findGroup(groupId, scope);
+    const group = await this.findGroup(groupId, scope);
+    const before = await this.placementState(group.termId, [memberId]);
     await this.prisma.serviceGroupMember.deleteMany({ where: { groupId, memberId } });
     await this.audit.record({
       userId,
       action: 'UPDATE',
       entity: 'ServiceGroup',
       entityId: groupId,
-      changes: { removed: memberId },
+      changes: { rows: await this.placementRows(group.termId, before) },
     });
   }
 
@@ -377,6 +386,10 @@ export class ServiceGroupsService {
       plan.get(target![0])!.push(m.id);
       sizes.set(target![0], target![1] + 1);
     }
+    const before = await this.placementState(
+      termId,
+      members.map((m) => m.id),
+    );
     await this.prisma.$transaction(async (tx) => {
       if (!onlyUnassigned) {
         await tx.serviceGroupMember.deleteMany({
@@ -395,7 +408,7 @@ export class ServiceGroupsService {
       action: 'UPDATE',
       entity: 'ServiceTerm',
       entityId: termId,
-      changes: { distributed: members.length },
+      changes: { distributed: members.length, rows: await this.placementRows(termId, before) },
     });
     return {
       assigned: members.length,
@@ -517,5 +530,41 @@ export class ServiceGroupsService {
         { field: 'endsOn', messages: ['endsOn must be after startsOn'] },
       ]);
     }
+  }
+
+  /** Which group of the term each member is in, for the audit trail (null = none). */
+  private async placementState(termId: number, memberIds: number[]) {
+    const ids = [...new Set(memberIds)];
+    const [people, placed] = await Promise.all([
+      this.prisma.member.findMany({ where: { id: { in: ids } }, select: AUDIT_MEMBER }),
+      this.prisma.serviceGroupMember.findMany({
+        where: { termId, memberId: { in: ids } },
+        select: { memberId: true, groupId: true },
+      }),
+    ]);
+    const group = new Map(placed.map((p) => [p.memberId, p.groupId]));
+    return new Map(
+      people.map((m) => [
+        m.id,
+        { name: memberRowName(m), serviceGroupId: group.get(m.id) ?? null },
+      ]),
+    );
+  }
+
+  /** Each member's group before (from placementState) and now. */
+  private async placementRows(
+    termId: number,
+    before: Map<number, { name: string; serviceGroupId: number | null }>,
+  ) {
+    const after = await this.placementState(termId, [...before.keys()]);
+    return auditRows(
+      [...before].map(([id, b]) =>
+        auditRow(
+          b.name,
+          { serviceGroupId: b.serviceGroupId },
+          { serviceGroupId: after.get(id)?.serviceGroupId ?? null },
+        ),
+      ),
+    );
   }
 }

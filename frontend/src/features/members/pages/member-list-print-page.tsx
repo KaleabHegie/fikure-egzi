@@ -1,32 +1,48 @@
-import { ArrowLeft, Loader2 } from 'lucide-react'
+import { ArrowLeft, Download, Loader2 } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
 import { PrintButton, PrintHeader } from '@/components/common/print'
 import { ErrorState } from '@/components/common/states'
 import { Button } from '@/components/ui/button'
-import { useGradeLabel, useLocalizedName } from '@/features/classes/use-localized'
-import { formatPhone } from '@/lib/phone'
+import { saveBlob } from '@/lib/download'
+import { addisToday } from '@/features/attendance/time'
+import { ExportColumnsPicker } from '../components/export-columns-picker'
+import { type ExportColumn, loadColumns, saveColumns, toCsv, useExportColumns } from '../export-columns'
 import { useMemberLabels } from '../labels'
 import { useMemberListParams } from '../use-member-list-params'
 import { usePrintMembers } from '../use-print-members'
-import { memberFullName } from '../utils'
+
+/** More columns than fit across A4 portrait: print it landscape. */
+const LANDSCAPE_AFTER = 7
 
 /**
- * The member list on paper (or as a PDF): every member matching the list's
- * filters, not just the page on screen, sorted by member ID.
+ * The member list on paper (or as a PDF) or as an Excel file (CSV): every
+ * member matching the list's filters, not just the page on screen, sorted by
+ * member ID, with the columns chosen (remembered on this device).
  */
 export function MemberListPrintPage() {
   const { t } = useTranslation()
   const { search } = useLocation()
-  const name = useLocalizedName()
-  const gradeLabel = useGradeLabel()
   const labels = useMemberLabels()
+  const [columns, setColumns] = useState<ExportColumn[]>(loadColumns)
+  const { heading, value } = useExportColumns()
+  const choose = (next: ExportColumn[]) => {
+    setColumns(next)
+    saveColumns(next)
+  }
+  const wide = columns.length > LANDSCAPE_AFTER
   const { params, hasFilters } = useMemberListParams()
   const { data, isPending, isError, error, refetch } = usePrintMembers()
 
   if (isError) return <ErrorState error={error} onRetry={() => void refetch()} />
   const title = t('members.listPrint.title')
   const cell = 'border border-neutral-400 px-2 py-1 align-top'
+  const download = () =>
+    void saveBlob(
+      toCsv([['#', ...columns.map((c) => heading[c])], ...(data ?? []).map((m, i) => [String(i + 1), ...columns.map((c) => value(m, c))])]),
+      `${t('members.export.fileName')}-${addisToday()}.csv`,
+    )
 
   return (
     <div className="min-h-svh bg-muted/40 print:bg-white">
@@ -43,8 +59,15 @@ export function MemberListPrintPage() {
             {isPending ? t('members.listPrint.loading') : t('members.listPrint.count', { count: data.length })}
           </p>
         </div>
+        <ExportColumnsPicker value={columns} onChange={choose} />
+        <Button variant="outline" onClick={download} disabled={isPending || data.length === 0}>
+          <Download />
+          {t('members.export.download')}
+        </Button>
         <PrintButton variant="default" name={title} disabled={isPending || data.length === 0} />
       </div>
+      {/* Many columns: the sheet turns sideways on paper. */}
+      {wide && <style>{'@page { size: A4 landscape; }'}</style>}
 
       {isPending ? (
         <p className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
@@ -54,7 +77,9 @@ export function MemberListPrintPage() {
       ) : (
         // On screen: a white sheet to preview; on paper: just the sheet.
         <div className="overflow-x-auto p-3 sm:p-6 print:overflow-visible print:p-0">
-          <div className="print-report mx-auto min-w-[640px] max-w-[210mm] bg-white p-[10mm] text-black shadow-sm print:min-w-0 print:max-w-none print:p-0 print:shadow-none">
+          <div
+            className={`print-report mx-auto min-w-[640px] bg-white p-[10mm] text-black shadow-sm print:min-w-0 print:max-w-none print:p-0 print:shadow-none ${wide ? 'max-w-[297mm]' : 'max-w-[210mm]'}`}
+          >
             <PrintHeader
               screen
               title={title}
@@ -66,33 +91,33 @@ export function MemberListPrintPage() {
                 hasFilters && !params.search && !params.status && !params.gender && t('members.listPrint.filtered'),
               ]}
             />
-            <table className="w-full border-collapse text-[10pt]">
+            <table className={`w-full border-collapse ${columns.length > 10 ? 'text-[8pt]' : 'text-[10pt]'}`}>
               <thead>
                 <tr className="bg-neutral-100 text-left">
                   <th className={`${cell} w-8 text-center`}>#</th>
-                  <th className={cell}>{t('members.table.code')}</th>
-                  <th className={cell}>{t('members.table.name')}</th>
-                  <th className={cell}>{t('members.table.gender')}</th>
-                  <th className={cell}>{t('members.table.classes')}</th>
-                  <th className={cell}>{t('members.table.phone')}</th>
-                  <th className={cell}>{t('members.table.status')}</th>
+                  {columns.map((c) => (
+                    <th key={c} className={cell}>
+                      {heading[c]}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {data.map((m, i) => (
                   <tr key={m.id}>
                     <td className={`${cell} tabular text-center`}>{i + 1}</td>
-                    <td className={`${cell} font-mono whitespace-nowrap`}>{m.memberCode}</td>
-                    <td className={cell}>
-                      {memberFullName(m)}
-                      {m.christianName && <span className="block text-[8pt] text-neutral-600">{m.christianName}</span>}
-                    </td>
-                    <td className={cell}>{labels.gender(m.gender)}</td>
-                    <td className={cell}>
-                      {m.classes.map((c) => `${name(c.classType)} · ${gradeLabel(c.classGrade)}`).join('، ')}
-                    </td>
-                    <td className={`${cell} tabular whitespace-nowrap`}>{formatPhone(m.phone)}</td>
-                    <td className={cell}>{labels.status(m.status)}</td>
+                    {columns.map((c) => (
+                      <td
+                        key={c}
+                        className={`${cell} ${c === 'memberCode' ? 'font-mono whitespace-nowrap' : ''} ${c.toLowerCase().includes('phone') ? 'tabular whitespace-nowrap' : ''}`}
+                      >
+                        {value(m, c)}
+                        {/* As before: the Christian name under the full name, unless it has its own column. */}
+                        {c === 'fullName' && m.christianName && !columns.includes('christianName') && (
+                          <span className="block text-[8pt] text-neutral-600">{m.christianName}</span>
+                        )}
+                      </td>
+                    ))}
                   </tr>
                 ))}
               </tbody>

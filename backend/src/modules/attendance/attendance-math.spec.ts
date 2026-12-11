@@ -1,6 +1,8 @@
 import {
   addisDateTime,
+  attendancePoints,
   attendanceRate,
+  pointsRate,
   closesAt,
   weekdayOf,
   minutesAttended,
@@ -90,5 +92,38 @@ describe('attendance math', () => {
     expect(normalizeMemberCode('FE42')).toBe('FE-00042');
     expect(normalizeMemberCode('FE-123456')).toBe('FE-123456');
     expect(normalizeMemberCode('hello')).toBe('HELLO');
+  });
+});
+
+describe('attendance points', () => {
+  const start = addisDateTime('2026-10-25', '18:00');
+  const at = (min: number) => ({
+    status: 'LATE' as const,
+    checkedInAt: new Date(start.getTime() + min * 60_000),
+  });
+  const score = (min: number, permission = false) =>
+    attendancePoints(at(min), { startsAt: start }, permission);
+
+  it('scores a check-in by minutes after the start', () => {
+    expect([-5, 0, 15, 15.5, 30, 31, 50, 51].map((m) => score(m))).toEqual([
+      1, 1, 1, 0.6, 0.6, 0.25, 0.25, 0,
+    ]);
+  });
+
+  it('gives a time permission full points up to 45 minutes', () => {
+    expect([10, 45, 46, 50, 51].map((m) => score(m, true))).toEqual([1, 1, 0.25, 0.25, 0]);
+  });
+
+  it('scores marks without a check-in time and the other statuses', () => {
+    const s = { startsAt: start };
+    expect(attendancePoints({ status: 'PRESENT', checkedInAt: null }, s)).toBe(1);
+    expect(attendancePoints({ status: 'LATE', checkedInAt: null }, s)).toBe(0.6);
+    expect(attendancePoints({ status: 'EXCUSED', checkedInAt: null }, s)).toBe(0.5);
+    expect(attendancePoints({ status: 'ABSENT', checkedInAt: null }, s)).toBe(0);
+  });
+
+  it('turns points into a rate', () => {
+    expect(pointsRate(5.35, 8)).toBe(66.9);
+    expect(pointsRate(0, 0)).toBeNull();
   });
 });

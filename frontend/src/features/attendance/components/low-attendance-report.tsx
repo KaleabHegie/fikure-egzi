@@ -145,6 +145,7 @@ export function LowAttendanceReport() {
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="pl-4">{t('departments.roster.member')}</TableHead>
                   <TableHead className="text-right">{t('attendance.member.rate')}</TableHead>
+                  <TableHead className="text-right">{t('attendance.report.points')}</TableHead>
                   <TableHead className="hidden text-right md:table-cell print:table-cell">{t('attendance.statuses.PRESENT')}</TableHead>
                   <TableHead className="hidden text-right md:table-cell print:table-cell">{t('attendance.statuses.LATE')}</TableHead>
                   <TableHead className="text-right">{t('attendance.statuses.ABSENT')}</TableHead>
@@ -179,6 +180,7 @@ export function LowAttendanceReport() {
                         <span className="tabular w-10 font-semibold text-destructive">{r.rate}%</span>
                       </span>
                     </TableCell>
+                    <TableCell className="tabular text-right font-semibold">{r.points}</TableCell>
                     <TableCell className="tabular hidden text-right md:table-cell print:table-cell">{r.present}</TableCell>
                     <TableCell className="tabular hidden text-right md:table-cell print:table-cell">{r.late}</TableCell>
                     <TableCell className="tabular text-right">{r.absent}</TableCell>
@@ -191,6 +193,7 @@ export function LowAttendanceReport() {
                 ))}
               </TableBody>
             </Table>
+            <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">{t('attendance.report.pointsNote')}</p>
           </>
         )}
       </section>

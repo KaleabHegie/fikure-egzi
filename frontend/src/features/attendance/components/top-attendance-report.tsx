@@ -296,8 +296,13 @@ export function TopAttendanceReport() {
                     <TableHead className="w-14 pl-4">#</TableHead>
                     <TableHead>{t('attendance.top.member')}</TableHead>
                     <TableHead className="text-right">{t('attendance.top.attended')}</TableHead>
+                    <TableHead className="text-right">{t('attendance.report.points')}</TableHead>
                     <TableHead className="hidden text-right sm:table-cell print:table-cell">{t('attendance.statuses.LATE')}</TableHead>
                     <TableHead className="hidden text-right sm:table-cell print:table-cell">{t('attendance.statuses.ABSENT')}</TableHead>
+                    <TableHead className="hidden text-right sm:table-cell print:table-cell">{t('attendance.statuses.EXCUSED')}</TableHead>
+                    <TableHead className="hidden text-right sm:table-cell print:table-cell" title={t('attendance.top.noRecordHint')}>
+                      {t('attendance.top.noRecord')}
+                    </TableHead>
                     <TableHead className="text-right">{t('attendance.member.rate')}</TableHead>
                     <TableHead className="hidden pr-4 text-right md:table-cell print:table-cell">{t('attendance.member.timeAttended')}</TableHead>
                   </TableRow>
@@ -331,8 +336,15 @@ export function TopAttendanceReport() {
                       <TableCell className="tabular text-right font-semibold">
                         {r.attended} / {report.data.totalSessions}
                       </TableCell>
+                      <TableCell className="tabular text-right font-semibold">{r.points}</TableCell>
                       <TableCell className="tabular hidden text-right sm:table-cell print:table-cell">{r.late}</TableCell>
                       <TableCell className="tabular hidden text-right sm:table-cell print:table-cell">{r.absent}</TableCell>
+                      <TableCell className="tabular hidden text-right sm:table-cell print:table-cell">
+                        <Dim n={r.excused} />
+                      </TableCell>
+                      <TableCell className="tabular hidden text-right sm:table-cell print:table-cell">
+                        <Dim n={report.data.totalSessions - r.present - r.late - r.absent - r.excused} />
+                      </TableCell>
                       <TableCell className="text-right">
                         {r.rate === null ? (
                           <span className="text-muted-foreground">—</span>
@@ -353,8 +365,14 @@ export function TopAttendanceReport() {
                 </TableBody>
               </Table>
             </div>
+            <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">{t('attendance.report.pointsNote')}</p>
           </section>
         ))}
     </div>
   )
+}
+
+/** A count, faded when it is zero so the non-zero ones stand out. */
+function Dim({ n }: { n: number }) {
+  return <span className={cn(n === 0 && 'text-muted-foreground/60')}>{n}</span>
 }

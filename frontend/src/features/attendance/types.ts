@@ -185,6 +185,9 @@ export interface LowAttendanceReport {
   minSessions: number
   members: (StatusCounts & {
     member: AttendanceMemberSummary
+    /** Points by the scoring rules (see the report's note). */
+    points: number
+    /** Points ÷ sessions marked, in %. */
     rate: number
     minutesAttended: number
     lastAttended: string | null
@@ -201,6 +204,7 @@ export interface TopAttendanceReport {
     rank: number
     member: AttendanceMemberSummary
     attended: number
+    points: number
     rate: number | null
     minutesAttended: number
   })[]

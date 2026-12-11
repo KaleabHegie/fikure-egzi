@@ -40,9 +40,11 @@ import { AuditService } from '../audit/audit.service.js';
 import {
   addCount,
   addisDateTime,
+  attendancePoints,
   attendanceRate,
   emptyCounts,
   minutesAttended,
+  pointsRate,
   normalizeMemberCode,
   type StatusCounts,
   statusForCheckIn,
@@ -1006,23 +1008,27 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     const records = await this.prisma.attendanceRecord.findMany({
       where: { session: sessionWhere, member: { deletedAt: null } },
       select: {
+        sessionId: true,
         memberId: true,
         status: true,
         checkedInAt: true,
         session: { select: { startsAt: true, endsAt: true, lateAfterMinutes: true } },
       },
     });
+    const points = await this.recordPoints(records);
     const perMember = new Map<
       number,
-      { counts: StatusCounts; minutes: number; lastAttended: Date | null }
+      { counts: StatusCounts; minutes: number; points: number; lastAttended: Date | null }
     >();
-    for (const r of records) {
+    records.forEach((r, i) => {
       const entry = perMember.get(r.memberId) ?? {
         counts: emptyCounts(),
         minutes: 0,
+        points: 0,
         lastAttended: null,
       };
       addCount(entry.counts, r.status);
+      entry.points += points[i]!;
       entry.minutes += minutesAttended(r, r.session);
       if (
         (r.status === AttendanceStatus.PRESENT || r.status === AttendanceStatus.LATE) &&
@@ -1031,14 +1037,16 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         entry.lastAttended = r.session.startsAt;
       }
       perMember.set(r.memberId, entry);
-    }
+    });
     const flagged = [...perMember.entries()]
-      .map(([memberId, e]) => ({ memberId, ...e, rate: attendanceRate(e.counts) }))
+      .map(([memberId, e]) => ({
+        memberId,
+        ...e,
+        rate: pointsRate(e.points, countedSessions(e.counts)),
+      }))
       .filter(
         (e) =>
-          e.rate !== null &&
-          e.rate < q.threshold &&
-          e.counts.present + e.counts.late + e.counts.absent >= q.minSessions,
+          e.rate !== null && e.rate < q.threshold && countedSessions(e.counts) >= q.minSessions,
       );
     const members = await this.prisma.member.findMany({
       where: { id: { in: flagged.map((f) => f.memberId) } },
@@ -1049,6 +1057,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
       .map((f) => ({
         member: byId.get(f.memberId)!,
         ...f.counts,
+        points: roundPoints(f.points),
         rate: f.rate!,
         minutesAttended: f.minutes,
         lastAttended: f.lastAttended,
@@ -1077,29 +1086,34 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     const records = await this.prisma.attendanceRecord.findMany({
       where: { sessionId: { in: ids }, member: { deletedAt: null } },
       select: {
+        sessionId: true,
         memberId: true,
         status: true,
         checkedInAt: true,
         session: { select: { startsAt: true, endsAt: true, lateAfterMinutes: true } },
       },
     });
-    const perMember = new Map<number, { counts: StatusCounts; minutes: number }>();
-    for (const r of records) {
-      const entry = perMember.get(r.memberId) ?? { counts: emptyCounts(), minutes: 0 };
+    const points = await this.recordPoints(records);
+    const perMember = new Map<number, { counts: StatusCounts; minutes: number; points: number }>();
+    records.forEach((r, i) => {
+      const entry = perMember.get(r.memberId) ?? { counts: emptyCounts(), minutes: 0, points: 0 };
       addCount(entry.counts, r.status);
       entry.minutes += minutesAttended(r, r.session);
+      entry.points += points[i]!;
       perMember.set(r.memberId, entry);
-    }
+    });
     const ranked = [...perMember.entries()]
       .map(([memberId, e]) => ({
         memberId,
         ...e,
+        points: roundPoints(e.points),
         attended: e.counts.present + e.counts.late,
-        rate: attendanceRate(e.counts),
+        rate: pointsRate(e.points, countedSessions(e.counts)),
       }))
       .filter((e) => e.attended > 0)
       .sort(
         (a, b) =>
+          b.points - a.points ||
           b.attended - a.attended ||
           (b.rate ?? 0) - (a.rate ?? 0) ||
           b.minutes - a.minutes ||
@@ -1116,6 +1130,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
     const rows = top.map((t, i) => {
       const tied =
         previous &&
+        previous.points === t.points &&
         previous.attended === t.attended &&
         previous.rate === t.rate &&
         previous.minutes === t.minutes;
@@ -1126,6 +1141,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         member: byId.get(t.memberId)!,
         attended: t.attended,
         ...t.counts,
+        points: t.points,
         rate: t.rate,
         minutesAttended: t.minutes,
       };
@@ -1134,6 +1150,49 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
+
+  /**
+   * The points each record earns in the reports (see attendancePoints). A
+   * time permission only changes the score of a check-in after the first 15
+   * minutes, so only those are looked up against approved permissions.
+   */
+  private async recordPoints(
+    records: {
+      sessionId: number;
+      memberId: number;
+      status: AttendanceStatus;
+      checkedInAt: Date | null;
+      session: { startsAt: Date };
+    }[],
+  ): Promise<number[]> {
+    const lateComers = new Map<number, number[]>();
+    for (const r of records) {
+      const late =
+        r.checkedInAt && r.checkedInAt.getTime() - r.session.startsAt.getTime() > 15 * 60_000;
+      if (!late || r.status === AttendanceStatus.ABSENT || r.status === AttendanceStatus.EXCUSED) {
+        continue;
+      }
+      lateComers.set(r.sessionId, [...(lateComers.get(r.sessionId) ?? []), r.memberId]);
+    }
+    const permitted = new Set<string>();
+    if (lateComers.size > 0) {
+      const sessions = await this.prisma.attendanceSession.findMany({
+        where: { id: { in: [...lateComers.keys()] } },
+        include: SESSION_INCLUDE,
+      });
+      await Promise.all(
+        sessions.map(async (session) => {
+          const covers = await this.coverMap(session, lateComers.get(session.id));
+          for (const [memberId, cover] of covers) {
+            if (cover.graceMinutes > 0) permitted.add(`${session.id}:${memberId}`);
+          }
+        }),
+      );
+    }
+    return records.map((r) =>
+      attendancePoints(r, r.session, permitted.has(`${r.sessionId}:${r.memberId}`)),
+    );
+  }
 
   /** Loads a session the actor may work on; other departments' sessions are 403. */
   private async findRow(id: number, scope: DepartmentScope): Promise<SessionRow> {
@@ -1446,3 +1505,9 @@ export function assertDay(date: string, access: DayAccess): void {
   }
 }
 const addisTime = (d: Date) => addisParts(d).slice(11, 16);
+
+/** Sessions that count towards a points rate: every mark (a session with no record does not). */
+const countedSessions = (c: StatusCounts) => c.present + c.late + c.absent + c.excused;
+
+/** Points to two decimals, so sums of 0.6 and 0.25 read cleanly. */
+const roundPoints = (n: number) => Math.round(n * 100) / 100;

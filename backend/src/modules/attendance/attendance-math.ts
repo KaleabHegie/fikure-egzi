@@ -103,3 +103,38 @@ export function normalizeMemberCode(raw: string): string {
   const digits = /^(?:FE-?)?0*(\d{1,7})$/.exec(text);
   return digits ? `FE-${digits[1]!.padStart(5, '0')}` : text;
 }
+
+/**
+ * Points a member earns at a session — the department's scoring rules, used
+ * by the reports only. Minutes are counted from the session's start:
+ *   no permission:   ≤ 15 → 1, ≤ 30 → 0.6, ≤ 50 → 0.25, later → 0;
+ *   time permission: ≤ 45 → 1, ≤ 50 → 0.25, later → 0;
+ *   Excused (an absence permission) → 0.5; Absent → 0.
+ * A mark without a check-in time scores Present 1, Late 0.6.
+ */
+export function attendancePoints(
+  record: { status: AttendanceStatus; checkedInAt: Date | null },
+  session: { startsAt: Date },
+  timePermission = false,
+): number {
+  if (record.status === AttendanceStatus.EXCUSED) return 0.5;
+  if (record.status === AttendanceStatus.ABSENT) return 0;
+  if (!record.checkedInAt) return record.status === AttendanceStatus.PRESENT ? 1 : 0.6;
+  const after = (record.checkedInAt.getTime() - session.startsAt.getTime()) / 60_000;
+  const bands: [number, number][] = timePermission
+    ? [
+        [45, 1],
+        [50, 0.25],
+      ]
+    : [
+        [15, 1],
+        [30, 0.6],
+        [50, 0.25],
+      ];
+  return bands.find(([upTo]) => after <= upTo)?.[1] ?? 0;
+}
+
+/** Points ÷ sessions that count, in % (null when none count). */
+export function pointsRate(points: number, sessions: number): number | null {
+  return sessions === 0 ? null : Math.round((points / sessions) * 1000) / 10;
+}

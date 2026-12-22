@@ -21,7 +21,10 @@ import {
 } from '@nestjs/swagger';
 import { PERMISSIONS } from '../../common/auth/permissions.js';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
+import {
+  anyOf,
+  RequirePermissions,
+} from '../../common/decorators/require-permissions.decorator.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
 import { AttendanceService, dayAccess } from './attendance.service.js';
 import {
@@ -35,13 +38,20 @@ import {
   UpdateSessionDto,
 } from './dto/attendance.dto.js';
 
+/** The reports: the report permission, or (as before it existed) attendance and members read. */
+const REPORTS = [
+  anyOf(PERMISSIONS.ATTENDANCE_REPORTS, PERMISSIONS.ATTENDANCE_READ),
+  anyOf(PERMISSIONS.ATTENDANCE_REPORTS, PERMISSIONS.MEMBERS_READ),
+];
+
 @ApiTags('Attendance')
 @Controller({ path: 'attendance', version: '1' })
 export class AttendanceController {
   constructor(private readonly attendance: AttendanceService) {}
 
+  // The report page lists sessions to choose from, so report viewers may list them too.
   @Get('sessions')
-  @RequirePermissions(PERMISSIONS.ATTENDANCE_READ)
+  @RequirePermissions(anyOf(PERMISSIONS.ATTENDANCE_READ, PERMISSIONS.ATTENDANCE_REPORTS))
   list(@Query() query: QuerySessionsDto, @CurrentUser() user: AuthenticatedUser) {
     return this.attendance.list(query, user.departmentIds);
   }
@@ -163,13 +173,13 @@ export class AttendanceController {
   }
 
   @Get('reports/top-attendance')
-  @RequirePermissions(PERMISSIONS.ATTENDANCE_READ, PERMISSIONS.MEMBERS_READ)
+  @RequirePermissions(...REPORTS)
   topAttendance(@Query() query: TopAttendanceQueryDto, @CurrentUser() user: AuthenticatedUser) {
     return this.attendance.topAttendance(query, user.departmentIds);
   }
 
   @Get('reports/low-attendance')
-  @RequirePermissions(PERMISSIONS.ATTENDANCE_READ, PERMISSIONS.MEMBERS_READ)
+  @RequirePermissions(...REPORTS)
   lowAttendance(@Query() query: ReportQueryDto, @CurrentUser() user: AuthenticatedUser) {
     return this.attendance.lowAttendance(query, user.departmentIds);
   }

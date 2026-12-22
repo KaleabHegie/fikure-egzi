@@ -9,13 +9,14 @@ export function shareKeyboard(lang: BotLang): ReplyMarkup {
   };
 }
 
-export function menu(lang: BotLang, memberCount: number): ReplyMarkup {
+/** The main menu; `photo` adds the 📷 button (Settings → Telegram can hide it). */
+export function menu(lang: BotLang, memberCount: number, photo = false): ReplyMarkup {
   const m = TEXT[lang].menu;
   return {
     keyboard: [
       [{ text: m.profile }, { text: m.attendance }],
       [{ text: m.courses }, { text: m.exams }],
-      [{ text: m.qr }],
+      photo ? [{ text: m.qr }, { text: m.photo }] : [{ text: m.qr }],
       ...(memberCount > 1 ? [[{ text: m.switch }]] : []),
       [{ text: m.language }, { text: m.logout }],
     ],

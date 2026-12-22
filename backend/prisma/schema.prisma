@@ -1076,7 +1076,8 @@ model LatePermission {
   departmentId       Int                @map("department_id")
   type               PermissionType     @default(LATE_ARRIVAL)
   typeOther          String?            @map("type_other") @db.VarChar(150)
-  /// LATE_ARRIVAL only: minutes after the start the member may arrive and count as Present.
+  /// LATE_ARRIVAL: minutes after the start the member may arrive and count as Present.
+  /// ONCE_A_WEEK (optional): the same, on the one day the member comes.
   graceMinutes       Int?               @map("grace_minutes")
   /// Weekdays it applies on: 0 = Sunday … 6 = Saturday (every day for the absence types).
   /// ONCE_A_WEEK: the one day the member comes (the other days are excused).

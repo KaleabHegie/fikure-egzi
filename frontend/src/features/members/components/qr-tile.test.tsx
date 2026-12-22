@@ -12,4 +12,25 @@ describe('<QrTile>', () => {
     const qr = await screen.findByAltText('QR FE-00042')
     expect(qr.getAttribute('src')).toMatch(/^data:image\/png;base64,/)
   })
+
+  it('shows the member’s Mezmur level under the name', () => {
+    renderWithProviders(
+      <QrTile
+        member={{
+          memberCode: 'FE-00043',
+          firstName: 'Hanna',
+          fatherName: 'Girma',
+          grandfatherName: null,
+          classes: [
+            {
+              classType: { id: 1, code: 'MEZMUR', nameEn: 'Mezmur Class', nameAm: 'የመዝሙር ክፍል' },
+              classGrade: { id: 3, code: 'ARARAY', nameEn: 'Araray', nameAm: 'አራራይ', shortLabel: 'ሀ', isActive: true },
+              assignedAt: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        }}
+      />,
+    )
+    expect(screen.getByText(/Araray|አራራይ/)).toBeInTheDocument()
+  })
 })

@@ -19,6 +19,7 @@ describe('TelegramBotService exams', () => {
     { memberExams } as unknown as ExamsService,
     none, // audit
     none, // registration
+    { get: async () => true } as never, // settings
   );
   const link = { id: 1, chatId: 42n, phone: '0911', memberId: 7, language: 'am' };
   const who = {

@@ -108,9 +108,11 @@ export class MembersController {
     return this.members.history(id, user.departmentIds);
   }
 
-  // Attendance staff see photos on the roster (still limited to their own members).
+  // Attendance staff see photos on the roster and reports (still limited to their own members).
   @Get(':id/photo')
-  @RequirePermissions(anyOf(PERMISSIONS.MEMBERS_READ, PERMISSIONS.ATTENDANCE_READ))
+  @RequirePermissions(
+    anyOf(PERMISSIONS.MEMBERS_READ, PERMISSIONS.ATTENDANCE_READ, PERMISSIONS.ATTENDANCE_REPORTS),
+  )
   @ApiProduces('image/jpeg', 'image/png', 'image/webp')
   @ApiOkResponse({ description: 'The photo bytes' })
   @ApiNotFoundResponse({ description: 'Member or photo not found' })

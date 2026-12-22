@@ -38,7 +38,9 @@ export class ClassTypesController {
 
   // Attendance staff need the class list to set up class sessions.
   @Get()
-  @RequirePermissions(anyOf(PERMISSIONS.CLASSES_READ, PERMISSIONS.ATTENDANCE_MANAGE))
+  @RequirePermissions(
+    anyOf(PERMISSIONS.CLASSES_READ, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_REPORTS),
+  )
   @ApiQuery({ name: 'includeInactive', required: false, type: Boolean })
   list(
     @CurrentUser() user: AuthenticatedUser,

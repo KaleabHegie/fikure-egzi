@@ -21,6 +21,7 @@ export const PERMISSIONS = {
   ATTENDANCE_ANY_DAY: 'attendance.any_day',
   ATTENDANCE_PERMISSIONS: 'attendance.permissions',
   ATTENDANCE_OVERRIDE: 'attendance.override',
+  ATTENDANCE_REPORTS: 'attendance.reports',
   ASSETS_READ: 'assets.read',
   ASSETS_MANAGE: 'assets.manage',
   COURSES_READ: 'courses.read',

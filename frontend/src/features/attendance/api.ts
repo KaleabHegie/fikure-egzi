@@ -28,6 +28,7 @@ export interface SessionListParams {
   classTypeId?: number
   classGradeId?: number
   serviceGroupId?: number
+  serviceGroupGradeId?: number
 }
 
 export interface LowAttendanceParams {
@@ -36,7 +37,10 @@ export interface LowAttendanceParams {
   threshold: number
   minSessions: number
   kind?: SessionKind
+  classTypeId?: number
   classGradeId?: number
+  serviceGroupId?: number
+  serviceGroupGradeId?: number
   departmentId?: number
 }
 
@@ -75,14 +79,19 @@ export const attendanceApi = {
   lowAttendance: (p: LowAttendanceParams) =>
     api.get<LowAttendanceReport>('/attendance/reports/low-attendance', { params: p }),
   /** A member's attendance; `from`/`to` (Gregorian YYYY-MM-DD) narrow the period. */
-  topAttendance: (sessionIds: number[], limit = 100) =>
+  topAttendance: (sessionIds: number[], limit = 2000) =>
     api.get<TopAttendanceReport>('/attendance/reports/top-attendance', { params: { sessionIds: sessionIds.join(','), limit } }),
   memberSummary: (memberId: number, range: { from?: string; to?: string } = {}) =>
     api.get<MemberAttendanceSummary>(`/members/${memberId}/attendance`, { params: range }),
 }
 
-export function useSessions(p: SessionListParams) {
-  return useQuery({ queryKey: attendanceKeys.sessions(p), queryFn: () => attendanceApi.list(p), placeholderData: keepPreviousData })
+export function useSessions(p: SessionListParams, enabled = true) {
+  return useQuery({
+    queryKey: attendanceKeys.sessions(p),
+    queryFn: () => attendanceApi.list(p),
+    placeholderData: keepPreviousData,
+    enabled,
+  })
 }
 
 export function useSession(id: number) {
@@ -93,8 +102,8 @@ export function useRoster(id: number, enabled = true) {
   return useQuery({ queryKey: attendanceKeys.roster(id), queryFn: () => attendanceApi.roster(id), enabled: enabled && id > 0 })
 }
 
-export function useLowAttendance(p: LowAttendanceParams) {
-  return useQuery({ queryKey: attendanceKeys.low(p), queryFn: () => attendanceApi.lowAttendance(p) })
+export function useLowAttendance(p: LowAttendanceParams, enabled = true) {
+  return useQuery({ queryKey: attendanceKeys.low(p), queryFn: () => attendanceApi.lowAttendance(p), enabled })
 }
 
 export function useMemberAttendance(memberId: number, range: { from?: string; to?: string } = {}, enabled = true) {

@@ -342,14 +342,21 @@ describe('Attendance (e2e)', () => {
     ).body.data;
     expect(gClosed.counts).toMatchObject({ present: 1, absent: 0 });
 
-    // Top attendance over the chosen sessions: the member came to both; the other to neither.
+    // Over the chosen sessions: the member came to both; the other, absent from the class, is last.
     const top = (
       await request(http)
         .get(`/api/v1/attendance/reports/top-attendance?sessionIds=${cls.id},${gathering.id}`)
         .set(auth())
         .expect(200)
     ).body.data;
-    expect(top).toMatchObject({ totalSessions: 2, attendees: 1 });
+    expect(top).toMatchObject({
+      totalSessions: 2,
+      attendees: 2,
+      kinds: [
+        { kind: 'CLASS', sessions: 1 },
+        { kind: 'OTHER', sessions: 1 },
+      ],
+    });
     expect(top.members).toEqual([
       expect.objectContaining({
         rank: 1,
@@ -357,6 +364,18 @@ describe('Attendance (e2e)', () => {
         late: 1,
         present: 1,
         member: expect.objectContaining({ id: member.id }),
+      }),
+      expect.objectContaining({
+        rank: 2,
+        attended: 0,
+        absent: 1,
+        points: 0,
+        member: expect.objectContaining({ id: other.body.data.id }),
+        // Split by kind: absent from the class, no mark at the gathering.
+        byKind: [
+          expect.objectContaining({ kind: 'CLASS', sessions: 1, absent: 1, attended: 0, rate: 0 }),
+          expect.objectContaining({ kind: 'OTHER', sessions: 1, attended: 0, rate: null }),
+        ],
       }),
     ]);
     await request(http)

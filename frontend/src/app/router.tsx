@@ -240,7 +240,7 @@ export const router = createBrowserRouter([
                 ...page(
                   () => import('@/features/attendance/pages/attendance-reports-page'),
                   (m) => m.AttendanceReportsPage,
-                  PERMISSIONS.ATTENDANCE_READ,
+                  PERMISSIONS.ATTENDANCE_REPORTS,
                 ),
               },
               {

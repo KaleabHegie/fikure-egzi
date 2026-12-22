@@ -1,13 +1,15 @@
-import { Camera, Loader2, Trash2, UserRound } from 'lucide-react'
+import { Camera, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { CropDialog } from '@/components/common/crop-dialog'
 import { Button } from '@/components/ui/button'
-import { ACCEPTED_IMAGE_TYPES, downscaleImage, MAX_SOURCE_IMAGE_BYTES } from '@/lib/image'
+import { ACCEPTED_IMAGE_TYPES, MAX_SOURCE_IMAGE_BYTES } from '@/lib/image'
 import type { PhotoChange } from '../api'
 
 /**
- * Photo input for the member form. It does not upload anything itself: it
- * reports a PhotoChange, which the page applies after the record is saved.
+ * Photo input for the member form. A chosen image is cropped (square) first.
+ * It does not upload anything itself: it reports a PhotoChange, which the
+ * page applies after the record is saved.
  */
 export function PhotoPicker({
   currentUrl,
@@ -25,7 +27,8 @@ export function PhotoPicker({
   const inputId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const [error, setError] = useState<string | null>(null)
-  const [processing, setProcessing] = useState(false)
+  // The chosen image, while it is being cropped.
+  const [cropping, setCropping] = useState<File | null>(null)
 
   const pendingFile = change.kind === 'set' ? change.file : null
   const pendingUrl = useMemo(() => (pendingFile ? URL.createObjectURL(pendingFile) : null), [pendingFile])
@@ -35,7 +38,7 @@ export function PhotoPicker({
 
   const shownUrl = change.kind === 'remove' ? null : (pendingUrl ?? currentUrl)
 
-  const onFile = async (file: File | undefined) => {
+  const onFile = (file: File | undefined) => {
     if (!file) return
     setError(null)
     if (!ACCEPTED_IMAGE_TYPES.includes(file.type as (typeof ACCEPTED_IMAGE_TYPES)[number])) {
@@ -46,22 +49,13 @@ export function PhotoPicker({
       setError(t('members.photo.tooLarge'))
       return
     }
-    setProcessing(true)
-    try {
-      onChange({ kind: 'set', file: await downscaleImage(file) })
-    } catch {
-      setError(t('members.photo.unreadable'))
-    } finally {
-      setProcessing(false)
-    }
+    setCropping(file)
   }
 
   return (
     <div className="flex items-center gap-4">
       <div className="grid size-24 shrink-0 place-items-center overflow-hidden rounded-full border bg-muted text-muted-foreground">
-        {processing ? (
-          <Loader2 className="size-6 animate-spin" />
-        ) : shownUrl ? (
+        {shownUrl ? (
           <img src={shownUrl} alt="" className="size-full object-cover" />
         ) : (
           <UserRound className="size-10" aria-hidden />
@@ -75,16 +69,16 @@ export function PhotoPicker({
             type="file"
             accept={ACCEPTED_IMAGE_TYPES.join(',')}
             className="sr-only"
-            disabled={disabled || processing}
+            disabled={disabled}
             onChange={(e) => {
-              void onFile(e.target.files?.[0])
+              onFile(e.target.files?.[0])
               e.target.value = '' // allow choosing the same file again
             }}
           />
           <Button
             type="button"
             variant="outline"
-            disabled={disabled || processing}
+            disabled={disabled}
             onClick={() => inputRef.current?.click()}
           >
             <Camera />
@@ -94,7 +88,7 @@ export function PhotoPicker({
             <Button
               type="button"
               variant="ghost"
-              disabled={disabled || processing}
+              disabled={disabled}
               onClick={() => onChange(currentUrl ? { kind: 'remove' } : { kind: 'keep' })}
             >
               <Trash2 />
@@ -110,6 +104,15 @@ export function PhotoPicker({
           <p className="text-xs text-muted-foreground">{t('members.photo.hint')}</p>
         )}
       </div>
+      <CropDialog
+        file={cropping}
+        round
+        onCancel={() => setCropping(null)}
+        onCropped={(blob) => {
+          setCropping(null)
+          onChange({ kind: 'set', file: blob })
+        }}
+      />
     </div>
   )
 }

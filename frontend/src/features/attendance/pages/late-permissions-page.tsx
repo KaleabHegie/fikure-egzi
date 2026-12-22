@@ -205,7 +205,8 @@ export function LatePermissionsPage() {
                   {p.type === 'LATE_ARRIVAL'
                     ? `${t('attendance.permissions.graceShort', { minutes: p.graceMinutes ?? 0 })} · ${days(p)}`
                     : p.type === 'ONCE_A_WEEK'
-                      ? t('attendance.permissions.comesOn', { day: days(p) })
+                      ? t('attendance.permissions.comesOn', { day: days(p) }) +
+                        (p.graceMinutes ? ` · ${t('attendance.permissions.graceShort', { minutes: p.graceMinutes })}` : '')
                       : p.fromTime && p.toTime
                       ? `${formatTime(p.fromTime)} – ${formatTime(p.toTime)}`
                       : t('attendance.permissions.allDay')}

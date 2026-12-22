@@ -1,4 +1,4 @@
-import { ArrowRight, Check, Send } from 'lucide-react'
+import { ArrowRight, Camera, Check, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
@@ -24,6 +24,15 @@ export function SettingsPage() {
       { selfRegistration: next },
       {
         onSuccess: () => toast.success(next ? t('settings.selfRegistration.opened') : t('settings.selfRegistration.closed')),
+        onError: (e) => toast.error(getErrorMessage(e)),
+      },
+    )
+  const photoOn = data?.botPhotoUpload ?? true
+  const togglePhoto = (next: boolean) =>
+    update.mutate(
+      { botPhotoUpload: next },
+      {
+        onSuccess: () => toast.success(next ? t('settings.botPhoto.shown') : t('settings.botPhoto.hidden')),
         onError: (e) => toast.error(getErrorMessage(e)),
       },
     )
@@ -104,6 +113,21 @@ export function SettingsPage() {
             {t('settings.selfRegistration.viewMembers')}
             <ArrowRight className="size-3.5" aria-hidden />
           </Link>
+        </div>
+
+        <div className="flex items-start justify-between gap-6 border-t border-dashed p-5">
+          <div className="space-y-1.5">
+            <label htmlFor="bot-photo" className="flex items-center gap-2 text-sm font-medium">
+              <Camera className="size-4 text-brand" aria-hidden />
+              {t('settings.botPhoto.label')}
+            </label>
+            <p className="text-sm text-muted-foreground">{t('settings.botPhoto.description')}</p>
+          </div>
+          {isPending ? (
+            <Skeleton className="h-5 w-9 rounded-full" />
+          ) : (
+            <Switch id="bot-photo" checked={photoOn} disabled={update.isPending} onCheckedChange={togglePhoto} />
+          )}
         </div>
       </section>
     </div>

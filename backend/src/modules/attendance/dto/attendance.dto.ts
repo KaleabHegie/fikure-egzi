@@ -193,6 +193,14 @@ export class QuerySessionsDto extends PaginationQueryDto {
   @Type(() => Number)
   @IsInt()
   serviceGroupId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Only service-group sessions of groups drawn from this class level',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  serviceGroupGradeId?: number;
 }
 
 export class ScanDto {
@@ -260,6 +268,12 @@ export class ReportQueryDto {
   @IsEnum(AttendanceSessionKind)
   kind?: AttendanceSessionKind;
 
+  @ApiPropertyOptional({ description: 'Only sessions of this class (any of its levels)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  classTypeId?: number;
+
   @ApiPropertyOptional()
   @IsOptional()
   @Type(() => Number)
@@ -277,6 +291,14 @@ export class ReportQueryDto {
   @Type(() => Number)
   @IsInt()
   serviceGroupId?: number;
+
+  @ApiPropertyOptional({
+    description: 'Only service-group sessions of groups drawn from this class level',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  serviceGroupGradeId?: number;
 
   @ApiPropertyOptional({ enum: ['rate', 'name'], default: 'rate' })
   @IsOptional()
@@ -304,6 +326,6 @@ export class TopAttendanceQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(500)
+  @Max(2000)
   limit: number = 50;
 }

@@ -195,9 +195,19 @@ export interface LowAttendanceReport {
 }
 
 /** Who came most to a chosen set of sessions. */
+/** A member's marks over some sessions, with their points and rate. */
+export interface AttendanceTally extends StatusCounts {
+  attended: number
+  points: number
+  rate: number | null
+  minutesAttended: number
+}
+
 export interface TopAttendanceReport {
   sessions: { id: number; kind: SessionKind; title: string; startsAt: string; endsAt: string; status: SessionStatus }[]
   totalSessions: number
+  /** The kinds among the sessions (classes, service groups, other), each with its session count. */
+  kinds: { kind: SessionKind; sessions: number }[]
   /** Members who attended at least one of them. */
   attendees: number
   members: (StatusCounts & {
@@ -207,5 +217,7 @@ export interface TopAttendanceReport {
     points: number
     rate: number | null
     minutesAttended: number
+    /** The same, for each of `kinds`. */
+    byKind: (AttendanceTally & { kind: SessionKind; sessions: number })[]
   })[]
 }

@@ -8,4 +8,11 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsBoolean()
   selfRegistration?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Show members the button for sending their own photo in the Telegram bot',
+  })
+  @IsOptional()
+  @IsBoolean()
+  botPhotoUpload?: boolean;
 }

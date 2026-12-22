@@ -5,6 +5,7 @@ import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { DateField, SelectField, TextareaField, TextField, TimeField } from '@/components/form/form-fields'
+import { CropDialog } from '@/components/common/crop-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldLabel } from '@/components/ui/field'
@@ -47,6 +48,8 @@ const schema = z
     type: z.enum(PERMISSION_TYPES),
     typeOther: z.string().trim().max(150, msg('validation.tooLong', { max: 150 })),
     graceMinutes: z.string(),
+    /** ONCE_A_WEEK: may also arrive late on the day they come. */
+    onceLate: z.boolean(),
     weekdays: z.array(z.number()),
     startsOn: z.string().min(1, msg('validation.required')),
     endsOn: z.string().min(1, msg('validation.required')),
@@ -59,7 +62,7 @@ const schema = z
     decision: z.enum(PERMISSION_DECISIONS),
     decidedOn: z.string(),
   })
-  .refine((v) => v.type !== 'LATE_ARRIVAL' || (/^\d{1,3}$/.test(v.graceMinutes) && +v.graceMinutes >= 1 && +v.graceMinutes <= 240), {
+  .refine((v) => !lateMinutes(v) || (/^\d{1,3}$/.test(v.graceMinutes) && +v.graceMinutes >= 1 && +v.graceMinutes <= 240), {
     path: ['graceMinutes'],
     message: msg('attendance.permissions.graceRange'),
   })
@@ -85,6 +88,11 @@ const schema = z
   })
 type Values = z.infer<typeof schema>
 
+/** Whether the form gives late minutes: late arrival, or once a week with lateness on that day. */
+function lateMinutes(v: { type: PermissionType; onceLate: boolean }): boolean {
+  return v.type === 'LATE_ARRIVAL' || (v.type === 'ONCE_A_WEEK' && v.onceLate)
+}
+
 function useDebounced(value: string, ms = 300) {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
@@ -104,6 +112,7 @@ function initialValues(permission: LatePermission | undefined, departmentId: str
       type: 'LATE_ARRIVAL',
       typeOther: '',
       graceMinutes: '30',
+      onceLate: false,
       weekdays: [0],
       startsOn: today,
       endsOn: today,
@@ -124,6 +133,7 @@ function initialValues(permission: LatePermission | undefined, departmentId: str
     type: permission.type,
     typeOther: permission.typeOther ?? '',
     graceMinutes: permission.graceMinutes ? String(permission.graceMinutes) : '30',
+    onceLate: permission.type === 'ONCE_A_WEEK' && (permission.graceMinutes ?? 0) > 0,
     weekdays: byWeekday(permission.type) ? permission.weekdays : [0],
     startsOn: permission.startsOn,
     endsOn: permission.endsOn,
@@ -180,9 +190,9 @@ export function LatePermissionDialog({
     resetOptions: { keepDirtyValues: true },
   })
   const { control, setValue } = form
-  const [departmentId, type, weekdays, timed, memberConfirmed, decision] = useWatch({
+  const [departmentId, type, weekdays, timed, memberConfirmed, decision, onceLate] = useWatch({
     control,
-    name: ['departmentId', 'type', 'weekdays', 'timed', 'memberConfirmed', 'decision'],
+    name: ['departmentId', 'type', 'weekdays', 'timed', 'memberConfirmed', 'decision', 'onceLate'],
   })
   const { data: candidates, isFetching } = usePermissionCandidates(
     departmentId ? Number(departmentId) : null,
@@ -212,32 +222,40 @@ export function LatePermissionDialog({
       ? [...OFFERED_TYPES, permission.type]
       : [...OFFERED_TYPES]
   const [preparing, setPreparing] = useState(false)
-  /**
-   * Phone photos are often 3–10 MB, or HEIC: a photo is shrunk and turned into
-   * a JPEG here, the way member photos are, so it always fits. A PDF goes as it is.
-   */
-  const pickFile = async (file: File | undefined) => {
-    setFileError(null)
-    if (!file) return setEvidence(null)
-    let chosen: File = file
-    if (file.type !== 'application/pdf') {
-      setPreparing(true)
-      try {
-        const jpeg = await downscaleImage(file, EVIDENCE_PHOTO_SIZE, 0.85)
-        chosen = new File([jpeg], `${file.name.replace(/\.[^.]+$/, '') || 'evidence'}.jpg`, { type: 'image/jpeg' })
-      } catch {
-        // The phone can't read this photo (e.g. some HEIC pictures).
-        setEvidence(null)
-        return setFileError(t('attendance.permissions.evidenceUnreadable'))
-      } finally {
-        setPreparing(false)
-      }
-    }
+  // A photo of the form, while it is being cropped to the page.
+  const [cropping, setCropping] = useState<File | null>(null)
+  const asJpeg = (blob: Blob, from: File) =>
+    new File([blob], `${from.name.replace(/\.[^.]+$/, '') || 'evidence'}.jpg`, { type: 'image/jpeg' })
+  const takeFile = (chosen: File) => {
     if (chosen.size > MAX_EVIDENCE_BYTES) {
       setEvidence(null)
       return setFileError(t('attendance.permissions.evidenceTooLarge'))
     }
     setEvidence(chosen)
+  }
+  /**
+   * Phone photos are often 3–10 MB, or HEIC: a photo is cropped to the page
+   * (or kept whole), shrunk and turned into a JPEG here, the way member photos
+   * are, so it always fits. A PDF goes as it is.
+   */
+  const pickFile = (file: File | undefined) => {
+    setFileError(null)
+    if (!file) return setEvidence(null)
+    if (file.type === 'application/pdf') return takeFile(file)
+    setCropping(file)
+  }
+  const keepWhole = async (file: File) => {
+    setCropping(null)
+    setPreparing(true)
+    try {
+      takeFile(asJpeg(await downscaleImage(file, EVIDENCE_PHOTO_SIZE, 0.85), file))
+    } catch {
+      // The phone can't read this photo (e.g. some HEIC pictures).
+      setEvidence(null)
+      setFileError(t('attendance.permissions.evidenceUnreadable'))
+    } finally {
+      setPreparing(false)
+    }
   }
 
   const close = (o: boolean) => {
@@ -252,7 +270,7 @@ export function LatePermissionDialog({
   }
 
   const submit = form.handleSubmit(async (v) => {
-    const late = v.type === 'LATE_ARRIVAL'
+    const late = lateMinutes(v)
     const days = byWeekday(v.type)
     const decided = v.decision !== 'PENDING'
     try {
@@ -403,7 +421,20 @@ export function LatePermissionDialog({
 
             {byWeekday(type) && (
               <>
-                {type === 'LATE_ARRIVAL' && (
+                {once && (
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    <span>
+                      <span className="font-medium">{t('attendance.permissions.fields.onceLate')}</span>
+                      <span className="block text-xs text-muted-foreground">{t('attendance.permissions.fields.onceLateHint')}</span>
+                    </span>
+                    <Switch
+                      checked={onceLate}
+                      onCheckedChange={(on) => setValue('onceLate', on, { shouldValidate: true })}
+                      aria-label={t('attendance.permissions.fields.onceLate')}
+                    />
+                  </label>
+                )}
+                {lateMinutes({ type, onceLate }) && (
                 <TextField
                   control={control}
                   name="graceMinutes"
@@ -538,10 +569,25 @@ export function LatePermissionDialog({
               type="file"
               accept={EVIDENCE_TYPES}
               className="sr-only"
-              onChange={(e) => void pickFile(e.target.files?.[0])}
+              onChange={(e) => {
+                pickFile(e.target.files?.[0])
+                e.target.value = '' // allow choosing the same file again
+              }}
             />
             <p className="text-xs text-muted-foreground">{t('attendance.permissions.evidenceHint')}</p>
             {fileError && <p className="text-sm text-destructive">{fileError}</p>}
+            <CropDialog
+              file={cropping}
+              shapes={['free']}
+              maxSize={EVIDENCE_PHOTO_SIZE}
+              onCancel={() => setCropping(null)}
+              onSkip={() => cropping && void keepWhole(cropping)}
+              onCropped={(blob) => {
+                const from = cropping!
+                setCropping(null)
+                takeFile(asJpeg(blob, from))
+              }}
+            />
           </Field>
 
           {errors.root?.server && (

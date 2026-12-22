@@ -5,6 +5,8 @@ import { api } from '@/lib/api/client'
 export interface AppSettings {
   /** New people may register themselves through the Telegram bot. */
   selfRegistration: boolean
+  /** Members signed in to the bot see a 📷 button to send their own photo. */
+  botPhotoUpload: boolean
 }
 
 const settingsKey = ['settings'] as const

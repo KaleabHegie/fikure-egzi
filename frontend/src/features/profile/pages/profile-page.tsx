@@ -18,7 +18,7 @@ import { formatDateTime, initials } from '@/lib/format'
 import { type Profile, profileApi, useProfile, useUpdateProfile } from '../api'
 import { DevicesCard } from '../components/devices-card'
 
-const KNOWN_ROLES = ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'ATTENDANCE_ADMIN', 'EXAM_TAKER', 'ATTENDANCE_TAKER', 'TEACHER'] as const
+const KNOWN_ROLES = ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'ATTENDANCE_ADMIN', 'ATTENDANCE_REPORT_VIEWER', 'EXAM_TAKER', 'ATTENDANCE_TAKER', 'TEACHER'] as const
 
 function Card({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
   return (

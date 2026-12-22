@@ -249,7 +249,8 @@ const progressBar = (n: number, total: number) => {
   return '▰'.repeat(filled) + '▱'.repeat(BAR_CELLS - filled);
 };
 
-function photoFrom(message: TgMessage): PhotoInput | undefined {
+/** The photo a message carries (as a photo, or an image sent as a file), if any. */
+export function photoFrom(message: TgMessage): PhotoInput | undefined {
   if (message.photo?.length) {
     // Sizes come smallest first: keep the largest that fits the member photo limit.
     const fits = message.photo.filter((p) => (p.file_size ?? 0) <= MAX_PHOTO_BYTES);
@@ -917,7 +918,7 @@ export class TelegramRegistrationService {
         reg.chatId,
         t.done(esc(fullName(a)), esc(member.memberCode)) +
           (photoSaved ? '' : `\n\n<i>${t.photoFailed}</i>`),
-        menu(lang, 1),
+        menu(lang, 1, await this.settings.get('botPhotoUpload')),
       );
     } catch (error) {
       const twin = duplicateCode(error);

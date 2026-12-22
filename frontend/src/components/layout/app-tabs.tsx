@@ -60,7 +60,7 @@ const TABS: Tab[] = [
   { key: 'exams', to: '/exams', icon: ClipboardCheck, permission: PERMISSIONS.EXAMS_READ, match: under('/exams') },
 ]
 
-const KNOWN_ROLES = ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'ATTENDANCE_ADMIN', 'EXAM_TAKER', 'ATTENDANCE_TAKER', 'TEACHER'] as const
+const KNOWN_ROLES = ['SYSTEM_ADMIN', 'SUPER_ADMIN', 'DEPARTMENT_ADMIN', 'ATTENDANCE_ADMIN', 'ATTENDANCE_REPORT_VIEWER', 'EXAM_TAKER', 'ATTENDANCE_TAKER', 'TEACHER'] as const
 type KnownRole = (typeof KNOWN_ROLES)[number]
 
 export function AppTabs() {

@@ -206,15 +206,18 @@ export class LatePermissionsService {
     const weekday = weekdayOf(session.date);
     const covers = new Map<number, SessionCover>();
     for (const r of rows) {
-      // Coming once a week: the stored day is the one they come; every other day is covered.
+      // Coming once a week: the stored day is the one they come, where they may
+      // also have late minutes; every other day is excused.
       const days = r.weekdays as number[];
-      const applies =
-        r.type === PermissionType.ONCE_A_WEEK ? !days.includes(weekday) : days.includes(weekday);
+      const onDay = days.includes(weekday);
+      const once = r.type === PermissionType.ONCE_A_WEEK;
+      const lateOnDay = once && onDay && (r.graceMinutes ?? 0) > 0;
+      const applies = once ? !onDay || lateOnDay : onDay;
       if (!applies) continue;
       const window = r.fromTime && r.toTime;
       if (window && !(r.fromTime! < session.end && r.toTime! > session.start)) continue;
       const cover = covers.get(r.memberId) ?? { graceMinutes: 0, excuse: null, leaveEarly: null };
-      if (r.type === PermissionType.LATE_ARRIVAL) {
+      if (r.type === PermissionType.LATE_ARRIVAL || lateOnDay) {
         cover.graceMinutes = Math.max(cover.graceMinutes, r.graceMinutes ?? 0);
       } else if (r.type === PermissionType.LEAVE_EARLY) {
         cover.leaveEarly ??= { code: r.code, fromTime: r.fromTime };
@@ -514,11 +517,13 @@ export class LatePermissionsService {
   /** The columns for a validated form; fields that don't fit the type are cleared. */
   private toData(dto: CreateLatePermissionDto) {
     const late = dto.type === PermissionType.LATE_ARRIVAL;
-    const byDay = late || dto.type === PermissionType.ONCE_A_WEEK;
+    const once = dto.type === PermissionType.ONCE_A_WEEK;
+    const byDay = late || once;
     return {
       type: dto.type,
       typeOther: dto.type === PermissionType.OTHER ? (dto.typeOther ?? null) : null,
-      graceMinutes: late ? (dto.graceMinutes ?? null) : null,
+      // Once a week may also give late minutes on the day the member comes.
+      graceMinutes: late || once ? (dto.graceMinutes ?? null) : null,
       weekdays: byDay ? [...new Set(dto.weekdays ?? [])].sort((a, b) => a - b) : EVERY_DAY,
       startsOn: dateOnly(dto.startsOn),
       endsOn: dateOnly(dto.endsOn),

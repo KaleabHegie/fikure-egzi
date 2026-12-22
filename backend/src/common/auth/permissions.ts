@@ -28,6 +28,7 @@ export const PERMISSIONS = {
   ATTENDANCE_ANY_DAY: 'attendance.any_day',
   ATTENDANCE_PERMISSIONS: 'attendance.permissions',
   ATTENDANCE_OVERRIDE: 'attendance.override',
+  ATTENDANCE_REPORTS: 'attendance.reports',
   ASSETS_READ: 'assets.read',
   ASSETS_MANAGE: 'assets.manage',
   COURSES_READ: 'courses.read',
@@ -144,6 +145,12 @@ export const PERMISSION_DEFINITIONS: readonly PermissionDefinition[] = [
     module: 'attendance',
     description:
       'Change attendance more than 5 days after its day (without it: up to the 5th day after)',
+  },
+  {
+    code: PERMISSIONS.ATTENDANCE_REPORTS,
+    module: 'attendance',
+    description:
+      "See the attendance reports (ranking by points) of the department's classes and service groups",
   },
   {
     code: PERMISSIONS.ASSETS_READ,
@@ -280,6 +287,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = [
       PERMISSIONS.ATTENDANCE_ANY_DAY,
       PERMISSIONS.ATTENDANCE_PERMISSIONS,
       PERMISSIONS.ATTENDANCE_OVERRIDE,
+      PERMISSIONS.ATTENDANCE_REPORTS,
       PERMISSIONS.ASSETS_READ,
       PERMISSIONS.ASSETS_MANAGE,
       PERMISSIONS.COURSES_READ,
@@ -307,6 +315,7 @@ export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = [
       PERMISSIONS.ATTENDANCE_DELETE,
       PERMISSIONS.ATTENDANCE_ANY_DAY,
       PERMISSIONS.ATTENDANCE_PERMISSIONS,
+      PERMISSIONS.ATTENDANCE_REPORTS,
     ],
   },
   {
@@ -328,6 +337,14 @@ export const SYSTEM_ROLES: readonly SystemRoleDefinition[] = [
       PERMISSIONS.ATTENDANCE_MANAGE,
       PERMISSIONS.ATTENDANCE_DELETE,
     ],
+  },
+  {
+    code: 'ATTENDANCE_REPORT_VIEWER',
+    name: 'Attendance report viewer',
+    description:
+      "Only the attendance report page: their department's attendance ranking, without changing anything",
+    departmentScoped: true,
+    permissions: [PERMISSIONS.ATTENDANCE_REPORTS],
   },
   {
     code: 'TEACHER',

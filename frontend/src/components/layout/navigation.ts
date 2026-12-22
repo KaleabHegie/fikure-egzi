@@ -102,14 +102,14 @@ export const NAVIGATION: NavSection[] = [
       {
         key: 'attendance',
         icon: CalendarCheck,
-        permission: PERMISSIONS.ATTENDANCE_READ,
+        // Shown when any of its pages is: report viewers get only the reports.
         children: [
           { key: 'attendanceSessions', to: '/attendance', permission: PERMISSIONS.ATTENDANCE_READ },
           // The reports list members, so attendance takers don't get them.
           {
             key: 'attendanceReports',
             to: '/attendance/reports',
-            permission: PERMISSIONS.MEMBERS_READ,
+            permission: PERMISSIONS.ATTENDANCE_REPORTS,
             icon: BarChart3,
             fullKey: 'attendanceReportsFull',
           },

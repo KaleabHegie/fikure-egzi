@@ -8,6 +8,7 @@ import { printPage } from '@/lib/print'
 import { Input } from '@/components/ui/input'
 import { ecToday } from '@/lib/ethiopian-calendar'
 import { IdCard } from '../components/id-card'
+import { PrintFilters } from '../components/print-filters'
 import { usePrintMembers } from '../use-print-members'
 
 /** Cards per A4 page: 2 across, 5 down, each at true CR80 size. */
@@ -61,6 +62,7 @@ export function MemberIdCardsPage() {
             {isPending ? t('members.idCards.loading') : t('members.idCards.count', { count: data.length })}
           </p>
         </div>
+        {!singleId && <PrintFilters />}
         <label className="grid gap-1 text-xs font-medium text-muted-foreground">
           {t('members.idCards.validity')}
           <Input id="id-card-validity" value={validity} onChange={(e) => setValidity(e.target.value)} className="h-9 w-32" />

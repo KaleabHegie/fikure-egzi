@@ -134,6 +134,22 @@ describe('LatePermissionsService', () => {
     expect(covers.has(8)).toBe(false);
   });
 
+  it('gives someone who comes once a week their late minutes on their own day', async () => {
+    findMany.mockResolvedValue([
+      // comes Sundays, and may be 20 minutes late then
+      row({ memberId: 7, code: 'PRM-00007', type: 'ONCE_A_WEEK', weekdays: [0], graceMinutes: 20 }),
+      // comes Saturdays, and may be 20 minutes late then: Sunday is simply excused
+      row({ memberId: 8, code: 'PRM-00008', type: 'ONCE_A_WEEK', weekdays: [6], graceMinutes: 20 }),
+    ]);
+    const covers = await service.coverOn(4, sunday, {});
+    expect(covers.get(7)).toEqual({ graceMinutes: 20, excuse: null, leaveEarly: null });
+    expect(covers.get(8)).toEqual({
+      graceMinutes: 0,
+      excuse: { code: 'PRM-00008', type: 'ONCE_A_WEEK' },
+      leaveEarly: null,
+    });
+  });
+
   it('gives new permissions only the offered types, but lets an older one keep its type', async () => {
     classTypeCount.mockResolvedValue(1);
     memberCount.mockResolvedValue(1);

@@ -22,7 +22,13 @@ const isSystemAdmin = (actor: AuthenticatedUser) => actor.roles?.includes(SYSTEM
 const TAKER = 'ATTENDANCE_TAKER';
 export const TEACHER = 'TEACHER';
 /** The roles a department administrator may hand out. */
-const DEPARTMENT_GRANTABLE = [TAKER, 'ATTENDANCE_ADMIN', 'EXAM_TAKER', TEACHER];
+const DEPARTMENT_GRANTABLE = [
+  TAKER,
+  'ATTENDANCE_ADMIN',
+  'ATTENDANCE_REPORT_VIEWER',
+  'EXAM_TAKER',
+  TEACHER,
+];
 
 const USER_VIEW = {
   id: true,

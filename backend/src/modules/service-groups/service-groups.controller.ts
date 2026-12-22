@@ -41,7 +41,9 @@ export class ServiceTermsController {
   constructor(private readonly groups: ServiceGroupsService) {}
 
   @Get()
-  @RequirePermissions(anyOf(PERMISSIONS.CLASSES_READ, PERMISSIONS.ATTENDANCE_MANAGE))
+  @RequirePermissions(
+    anyOf(PERMISSIONS.CLASSES_READ, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_REPORTS),
+  )
   list() {
     return this.groups.listTerms();
   }
@@ -71,7 +73,9 @@ export class ServiceTermsController {
   }
 
   @Get(':id/groups')
-  @RequirePermissions(anyOf(PERMISSIONS.CLASSES_READ, PERMISSIONS.ATTENDANCE_MANAGE))
+  @RequirePermissions(
+    anyOf(PERMISSIONS.CLASSES_READ, PERMISSIONS.ATTENDANCE_MANAGE, PERMISSIONS.ATTENDANCE_REPORTS),
+  )
   groupsOf(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: AuthenticatedUser) {
     return this.groups.listGroups(id, user.departmentIds);
   }

@@ -282,6 +282,7 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
       ...(q.status && { status: q.status }),
       ...(q.classGradeId && { classGradeId: q.classGradeId }),
       ...(q.classTypeId && { classGrade: { classTypeId: q.classTypeId } }),
+      ...(q.serviceGroupGradeId && { serviceGroup: { classGradeId: q.serviceGroupGradeId } }),
       ...(q.departmentId && { departmentId: q.departmentId }),
       // A group's sessions include those it took together with other groups.
       ...(q.serviceGroupId && {
@@ -1002,6 +1003,8 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
       // Only regular sessions have absences, so only they say anything about attendance rates.
       kind: q.kind && isRegular(q.kind) ? q.kind : { not: AttendanceSessionKind.OTHER },
       ...(q.classGradeId && { classGradeId: q.classGradeId }),
+      ...(q.classTypeId && !q.classGradeId && { classGrade: { classTypeId: q.classTypeId } }),
+      ...(q.serviceGroupGradeId && { serviceGroup: { classGradeId: q.serviceGroupGradeId } }),
       ...(q.departmentId && { departmentId: q.departmentId }),
       ...(q.serviceGroupId && { serviceGroupId: q.serviceGroupId }),
     };
@@ -1070,8 +1073,9 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Who came most to the chosen sessions (events): ranked by sessions attended
-   * (present or late), then rate, then time attended. Ties share a rank.
+   * Everyone marked at the chosen sessions (events), ranked by points, then
+   * sessions attended (present or late), rate and time attended — members
+   * who never came are at the bottom. Ties share a rank.
    */
   async topAttendance(q: TopAttendanceQueryDto, scope: DepartmentScope) {
     const ids = [...new Set(q.sessionIds)];
@@ -1090,27 +1094,53 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         memberId: true,
         status: true,
         checkedInAt: true,
-        session: { select: { startsAt: true, endsAt: true, lateAfterMinutes: true } },
+        session: { select: { startsAt: true, endsAt: true, lateAfterMinutes: true, kind: true } },
       },
     });
     const points = await this.recordPoints(records);
-    const perMember = new Map<number, { counts: StatusCounts; minutes: number; points: number }>();
+    // The kinds among the chosen sessions, in a fixed order, each with its session count.
+    const kinds = KIND_ORDER.map((kind) => ({
+      kind,
+      sessions: sessions.filter((s) => s.kind === kind).length,
+    })).filter((k) => k.sessions > 0);
+    type Tally = { counts: StatusCounts; minutes: number; points: number };
+    const tally = (): Tally => ({ counts: emptyCounts(), minutes: 0, points: 0 });
+    const add = (t: Tally, r: (typeof records)[number], p: number) => {
+      addCount(t.counts, r.status);
+      t.minutes += minutesAttended(r, r.session);
+      t.points += p;
+    };
+    const perMember = new Map<number, Tally & { byKind: Map<AttendanceSessionKind, Tally> }>();
     records.forEach((r, i) => {
-      const entry = perMember.get(r.memberId) ?? { counts: emptyCounts(), minutes: 0, points: 0 };
-      addCount(entry.counts, r.status);
-      entry.minutes += minutesAttended(r, r.session);
-      entry.points += points[i]!;
+      const entry = perMember.get(r.memberId) ?? { ...tally(), byKind: new Map() };
+      add(entry, r, points[i]!);
+      const part = entry.byKind.get(r.session.kind) ?? tally();
+      add(part, r, points[i]!);
+      entry.byKind.set(r.session.kind, part);
       perMember.set(r.memberId, entry);
+    });
+    const summarize = (t: Tally) => ({
+      ...t.counts,
+      attended: t.counts.present + t.counts.late,
+      points: roundPoints(t.points),
+      rate: pointsRate(t.points, countedSessions(t.counts)),
+      minutesAttended: t.minutes,
     });
     const ranked = [...perMember.entries()]
       .map(([memberId, e]) => ({
         memberId,
-        ...e,
+        counts: e.counts,
+        minutes: e.minutes,
         points: roundPoints(e.points),
         attended: e.counts.present + e.counts.late,
         rate: pointsRate(e.points, countedSessions(e.counts)),
+        // One part per kind of the chosen sessions (zeros where the member has no mark).
+        byKind: kinds.map((k) => ({
+          kind: k.kind,
+          sessions: k.sessions,
+          ...summarize(e.byKind.get(k.kind) ?? tally()),
+        })),
       }))
-      .filter((e) => e.attended > 0)
       .sort(
         (a, b) =>
           b.points - a.points ||
@@ -1144,9 +1174,16 @@ export class AttendanceService implements OnModuleInit, OnModuleDestroy {
         points: t.points,
         rate: t.rate,
         minutesAttended: t.minutes,
+        byKind: t.byKind,
       };
     });
-    return { sessions, totalSessions: sessions.length, attendees: ranked.length, members: rows };
+    return {
+      sessions,
+      totalSessions: sessions.length,
+      kinds,
+      attendees: ranked.length,
+      members: rows,
+    };
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -1511,3 +1548,10 @@ const countedSessions = (c: StatusCounts) => c.present + c.late + c.absent + c.e
 
 /** Points to two decimals, so sums of 0.6 and 0.25 read cleanly. */
 const roundPoints = (n: number) => Math.round(n * 100) / 100;
+
+/** The order kinds of session are reported in: classes, service groups, then other gatherings. */
+const KIND_ORDER = [
+  AttendanceSessionKind.CLASS,
+  AttendanceSessionKind.SERVICE_GROUP,
+  AttendanceSessionKind.OTHER,
+] as const;

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import QRCode from 'qrcode';
 import { normalizeEthiopianPhone } from '../../common/transforms/string.transforms.js';
+import { ValidationFailedException } from '../../common/filters/all-exceptions.filter.js';
 import { AppConfigService } from '../../config/app-config.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AttendanceService } from '../attendance/attendance.service.js';
@@ -11,7 +12,8 @@ import { CoursesService } from '../courses/courses.service.js';
 import { ExamsService } from '../exams/exams.service.js';
 import { MembersService } from '../members/members.service.js';
 import { type ReplyMarkup, TelegramApi, type TgMessage, type TgUpdate } from './telegram-api.js';
-import { TelegramRegistrationService } from './telegram-registration.service.js';
+import { SettingsService } from '../settings/settings.service.js';
+import { photoFrom, TelegramRegistrationService } from './telegram-registration.service.js';
 import { menu, shareKeyboard } from './telegram.keyboards.js';
 import { BRAND, type BotLang, ecDate, ecShort, esc, TEXT } from './telegram.texts.js';
 
@@ -35,6 +37,7 @@ type Action =
   | 'courses'
   | 'exams'
   | 'qr'
+  | 'photo'
   | 'switch'
   | 'language'
   | 'logout'
@@ -51,6 +54,7 @@ const ACTIONS = new Map<string, Action>([
   ['/courses', 'courses'],
   ['/exams', 'exams'],
   ['/qr', 'qr'],
+  ['/photo', 'photo'],
   ['/language', 'language'],
   ['/logout', 'logout'],
   ...(['am', 'en'] as const).flatMap((lang) =>
@@ -83,6 +87,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
     private readonly exams: ExamsService,
     private readonly audit: AuditService,
     private readonly registration: TelegramRegistrationService,
+    private readonly settings: SettingsService,
   ) {}
 
   onModuleInit() {
@@ -143,16 +148,65 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
         return this.examReport(link, member, people.length, lang);
       case 'qr':
         return this.qr(link, member, people.length, lang);
+      case 'photo':
+        return this.askPhoto(link, people.length, lang);
       case 'switch':
         return this.askWhich(link, people, lang);
       case 'start':
         return this.api.sendMessage(
           chatId,
           TEXT[lang].linked(esc(fullName(member))),
-          menu(lang, people.length),
+          await this.keyboard(lang, people.length),
         );
       default:
-        return this.api.sendMessage(chatId, TEXT[lang].help, menu(lang, people.length));
+        if (photoFrom(message))
+          return this.receivePhoto(link, member, people.length, lang, message);
+        return this.api.sendMessage(
+          chatId,
+          TEXT[lang].help,
+          await this.keyboard(lang, people.length),
+        );
+    }
+  }
+
+  /** The main menu, with the 📷 button while Settings allows it. */
+  private async keyboard(lang: BotLang, count: number): Promise<ReplyMarkup> {
+    return menu(lang, count, await this.settings.get('botPhotoUpload'));
+  }
+
+  /** 📷: how to send a photo (or, while Settings hides the button, that it is off). */
+  private async askPhoto(link: Link, count: number, lang: BotLang) {
+    const on = await this.settings.get('botPhotoUpload');
+    const text = on ? TEXT[lang].photo.ask : TEXT[lang].photo.off;
+    return this.api.sendMessage(link.chatId, text, await this.keyboard(lang, count));
+  }
+
+  /** A photo sent to the bot becomes the current member's photo (while Settings allows it). */
+  private async receivePhoto(
+    link: Link,
+    who: PhoneMember,
+    count: number,
+    lang: BotLang,
+    message: TgMessage,
+  ) {
+    const t = TEXT[lang].photo;
+    const reply = async (text: string) =>
+      this.api.sendMessage(link.chatId, text, await this.keyboard(lang, count));
+    if (!(await this.settings.get('botPhotoUpload'))) return reply(t.off);
+    const photo = photoFrom(message);
+    if (photo === 'tooLarge') return reply(t.tooLarge);
+    if (!photo || photo === 'badType') return reply(t.badType);
+    try {
+      const buffer = await this.api.downloadFile(photo.fileId);
+      if (!buffer) return reply(t.failed);
+      // The member's own change: the audit log shows it with no staff user.
+      await this.members.setPhoto(who.id, { buffer, size: buffer.length }, null, null);
+      return reply(t.saved);
+    } catch (error) {
+      // setPhoto refuses what is not really a JPEG, PNG or WebP image.
+      if (error instanceof ValidationFailedException) return reply(t.badType);
+      this.logger.warn(`Photo for member ${who.id} not saved: ${(error as Error).message}`);
+      return reply(t.failed);
     }
   }
 
@@ -195,7 +249,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
     return this.api.sendMessage(
       chatId,
       TEXT[lang].linked(esc(fullName(people[0]!))),
-      menu(lang, 1),
+      await this.keyboard(lang, 1),
     );
   }
 
@@ -236,7 +290,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
     return this.api.sendMessage(
       link.chatId,
       TEXT[lang].linked(esc(fullName(chosen))),
-      menu(lang, people.length),
+      await this.keyboard(lang, people.length),
     );
   }
 
@@ -317,7 +371,11 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
     const lang: BotLang = link.language === 'en' ? 'am' : 'en';
     await this.prisma.telegramLink.update({ where: { id: link.id }, data: { language: lang } });
     const people = await this.membersWithPhone(link.phone);
-    return this.api.sendMessage(link.chatId, TEXT[lang].languageSet, menu(lang, people.length));
+    return this.api.sendMessage(
+      link.chatId,
+      TEXT[lang].languageSet,
+      await this.keyboard(lang, people.length),
+    );
   }
 
   // ── Screens ──────────────────────────────────────────────────────────────
@@ -398,12 +456,12 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
         : this.api.sendFixedPhoto('seal', link.chatId, () => this.sealImage(), caption, markup);
     // Telegram captions hold 1024 characters; a longer card goes in its own message.
     if (card.length <= 1024) {
-      const sent = await sendPicture(card, menu(lang, count));
+      const sent = await sendPicture(card, await this.keyboard(lang, count));
       if (sent) return sent;
     } else {
       await sendPicture(`👤 <b>${esc(fullName(m))}</b>`);
     }
-    return this.api.sendMessage(link.chatId, card, menu(lang, count));
+    return this.api.sendMessage(link.chatId, card, await this.keyboard(lang, count));
   }
 
   private async memberPhoto(
@@ -438,7 +496,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
       return this.api.sendMessage(
         link.chatId,
         `${t.title}\n<b>${esc(fullName(who))}</b>\n\n${t.empty}`,
-        menu(lang, count),
+        await this.keyboard(lang, count),
       );
     }
     const deptName = (d: { nameAm: string; nameEn: string } | null) =>
@@ -488,7 +546,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
       `<pre>${esc(rows.join('\n'))}</pre>`,
       ...(records.length > 10 ? [`<i>${t.more(records.length - 10)}</i>`] : []),
     ].join('\n');
-    return this.api.sendMessage(link.chatId, text, menu(lang, count));
+    return this.api.sendMessage(link.chatId, text, await this.keyboard(lang, count));
   }
 
   private async courseReport(link: Link, who: PhoneMember, count: number, lang: BotLang) {
@@ -533,7 +591,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
       );
     }
     if (teaching.length === 0 && taking.length === 0) blocks.push(t.empty);
-    return this.api.sendMessage(link.chatId, blocks.join('\n\n'), menu(lang, count));
+    return this.api.sendMessage(link.chatId, blocks.join('\n\n'), await this.keyboard(lang, count));
   }
 
   /** The exams the member sits: date, each part's mark, total and result. */
@@ -567,7 +625,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
       `${t.title}\n<b>${esc(fullName(who))}</b>`,
       blocks.length > 0 ? blocks.join('\n\n') : t.empty,
     ].join('\n\n');
-    return this.api.sendMessage(link.chatId, text, menu(lang, count));
+    return this.api.sendMessage(link.chatId, text, await this.keyboard(lang, count));
   }
 
   private async qr(link: Link, who: PhoneMember, count: number, lang: BotLang) {
@@ -583,7 +641,7 @@ export class TelegramBotService implements OnModuleInit, OnApplicationShutdown {
       png,
       `${who.memberCode}.png`,
       TEXT[lang].qrCaption(esc(fullName(who)), esc(who.memberCode)),
-      menu(lang, count),
+      await this.keyboard(lang, count),
     );
   }
 

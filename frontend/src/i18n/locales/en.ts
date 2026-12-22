@@ -9,6 +9,15 @@ export const en = {
     period: 'Period: {{from}} – {{to}}',
     showing: 'Showing: {{filter}}',
   },
+  crop: {
+    title: 'Crop the photo',
+    description: 'Drag the frame’s corners or edges to resize it, and drag inside it to move it.',
+    shape: 'Frame shape',
+    shapes: { free: 'Free', square: 'Square' },
+    use: 'Use photo',
+    whole: 'Keep whole image',
+    failed: 'This image could not be cropped. Try another one.',
+  },
   common: {
     savedTo: {
       pictures: '{{name}} saved to Pictures › Fikure Egzi',
@@ -89,6 +98,7 @@ export const en = {
       SUPER_ADMIN: 'Office admin',
       DEPARTMENT_ADMIN: 'Department admin',
       ATTENDANCE_ADMIN: 'Attendance admin',
+      ATTENDANCE_REPORT_VIEWER: 'Attendance report viewer',
       EXAM_TAKER: 'Exam taker',
       ATTENDANCE_TAKER: 'Attendance taker',
       TEACHER: 'Teacher',
@@ -374,6 +384,7 @@ export const en = {
       search: 'Search: “{{q}}”',
       filtered: 'Filtered as on the member list',
     },
+    print: { level: 'Who to print', everyone: 'All members', allMezmur: 'All Mezmur levels' },
     qr: {
       title: 'QR code',
       alt: 'QR code for {{code}}',
@@ -660,18 +671,23 @@ export const en = {
     },
     title: 'Attendance',
     description: 'Sessions, check-ins and attendance reports.',
-    reportsDescription: 'Who attends most, and who needs a follow-up visit.',
+    reportsDescription: 'Every member marked at the sessions you choose, ranked by points — highest or lowest first.',
     tabs: { sessions: 'Sessions', top: 'Top attendance', report: 'Low attendance' },
     top: {
       chooseTitle: 'Choose the sessions to count',
-      chooseBody: 'Pick the events (classes, service groups, gatherings) — the ranking counts only these.',
+      chooseBody: 'Pick the period, the Mezmur level, then class, service group or other — and the sessions to count. The ranking counts only these.',
       noSessions: 'No sessions in this period.',
       selectAll: 'Select all {{count}}',
       selected_one: '{{count}} selected',
       selected_other: '{{count}} selected',
       show: 'Show ranking',
-      title: 'Top attendance',
-      summary: '{{sessions}} sessions · {{attendees}} people attended at least one',
+      title: 'Attendance ranking',
+      summary: '{{sessions}} sessions · {{attendees}} members',
+      order: 'Order',
+      highFirst: 'Highest first',
+      total: 'Total',
+      rateNote: 'The % is shown for classes and service groups.',
+      lowFirst: 'Lowest first',
       empty: 'Nobody attended these sessions.',
       print: 'Print',
       member: 'Member',
@@ -919,6 +935,8 @@ export const en = {
         department: 'Department',
         member: 'Member',
         grace: 'May arrive up to (minutes)',
+        onceLate: 'May also be late that day',
+        onceLateHint: 'On the day they come, arriving within these minutes still counts as present.',
         graceHint: 'Minutes after the start they still count as present.',
         days: 'On these days',
         from: 'From',
@@ -1169,6 +1187,8 @@ export const en = {
       DEPARTMENT_ADMIN: "Manages their department's roster, attendance and courses, and creates its attendance takers and teachers.",
       ATTENDANCE_ADMIN:
         "Their department's attendance on any day, its reports and late permissions. Edits its members' details; sees its departments and classes, but can't change them.",
+      ATTENDANCE_REPORT_VIEWER:
+        "Only the attendance report page: sees their department's attendance ranking and prints it, but changes nothing.",
       EXAM_TAKER:
         "Their department's exams: creates them, adds candidates and enters marks. Sees its departments, members and classes, but can't change them.",
       ATTENDANCE_TAKER: "Only the attendance page: creates, records, closes and deletes their department's attendance.",
@@ -1202,6 +1222,13 @@ export const en = {
         agreement: 'Acceptance of a class’s agreement, for classes that have one (e.g. the Mezmur class)',
       },
       viewMembers: 'See self-registered members',
+    },
+    botPhoto: {
+      label: 'Photo button in the bot',
+      description:
+        'Members signed in to the bot see “📷 Change my photo” and can send their own photo. It replaces the photo on their record, and the audit log keeps the change. Turn it off to hide the button.',
+      shown: 'The photo button is shown in the bot',
+      hidden: 'The photo button is hidden in the bot',
     },
   },
   audit: {

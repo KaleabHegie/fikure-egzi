@@ -8,10 +8,13 @@ import type { UpdateSettingsDto } from './settings.dto.js';
 export interface AppSettings {
   /** New people may register themselves through the Telegram bot. */
   selfRegistration: boolean;
+  /** Linked members see a 📷 button in the bot to send their own photo. */
+  botPhotoUpload: boolean;
 }
 
 const DEFAULTS: AppSettings = {
   selfRegistration: false,
+  botPhotoUpload: true,
 };
 
 const KEYS = Object.keys(DEFAULTS) as (keyof AppSettings)[];

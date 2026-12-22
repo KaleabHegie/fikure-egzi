@@ -46,7 +46,8 @@ export class CreateLatePermissionDto {
   typeOther?: string | null;
 
   @ApiPropertyOptional({
-    description: 'LATE_ARRIVAL: minutes after the start the member may arrive and count as Present',
+    description:
+      'LATE_ARRIVAL: minutes after the start the member may arrive and count as Present. ONCE_A_WEEK (optional): the same, on the day the member comes.',
   })
   @IsOptional()
   @IsInt()

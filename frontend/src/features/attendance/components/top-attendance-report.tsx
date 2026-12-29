@@ -48,6 +48,8 @@ export function TopAttendanceReport() {
   // The columns on paper, chosen when Print is pressed; the screen keeps its usual columns.
   const [cols, setCols] = useColumns()
   const vis = (c: Column) => colClass(c, cols)
+  // The member cell holds the name and the member ID: on paper when either is ticked.
+  const memberVis = cols.has('name') || cols.has('code') ? '' : 'print:hidden!'
 
   // One list per chosen kind, merged newest first.
   const base = { page: 1, pageSize: 100, from: range.from || undefined, to: range.to || undefined }
@@ -220,8 +222,8 @@ export function TopAttendanceReport() {
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
-                    <TableHead className="w-14 pl-4">#</TableHead>
-                    <TableHead>{t('attendance.top.member')}</TableHead>
+                    <TableHead className={cn('w-14 pl-4', vis('rank'))}>#</TableHead>
+                    <TableHead className={memberVis}>{t('attendance.top.member')}</TableHead>
                     <TableHead className={vis('christianName')}>{t('attendance.top.cols.christianName')}</TableHead>
                     <TableHead className={vis('phone')}>{t('attendance.top.cols.phone')}</TableHead>
                     {split && <TableHead>{t('attendance.fields.kind')}</TableHead>}
@@ -255,7 +257,7 @@ export function TopAttendanceReport() {
                       >
                         {i === 0 && (
                           <>
-                            <TableCell rowSpan={lines.length} className="pl-4 align-top">
+                            <TableCell rowSpan={lines.length} className={cn('pl-4 align-top', vis('rank'))}>
                               {r.rank <= 3 ? (
                                 <span
                                   className={cn(
@@ -269,11 +271,11 @@ export function TopAttendanceReport() {
                                 <span className="tabular pl-2.5 text-muted-foreground">{r.rank}</span>
                               )}
                             </TableCell>
-                            <TableCell rowSpan={lines.length} className="align-top">
+                            <TableCell rowSpan={lines.length} className={cn('align-top', memberVis)}>
                               <MemberLink memberId={r.member.id} className="flex items-center gap-3">
                                 <MemberAvatar member={r.member} className="print:hidden" />
                                 <span>
-                                  <span className="block font-medium">{memberFullName(r.member)}</span>
+                                  <span className={cn('block font-medium', !cols.has('name') && 'print:hidden!')}>{memberFullName(r.member)}</span>
                                   <span className={cn('block font-mono text-xs text-muted-foreground', !cols.has('code') && 'print:hidden!')}>{r.member.memberCode}</span>
                                 </span>
                               </MemberLink>
@@ -367,11 +369,12 @@ function Dim({ n }: { n: number }) {
   return <span className={cn(n === 0 && 'text-muted-foreground/60')}>{n}</span>
 }
 
-/** The columns that can go on paper, in table order. Rank, name and (when split) type always print. */
-const COLUMNS = ['code', 'christianName', 'phone', 'attended', 'points', 'late', 'absent', 'excused', 'noRecord', 'rate', 'time', 'signature'] as const
+/** The columns that can go on paper, in table order. The type (when split) always prints. */
+const COLUMNS = ['rank', 'name', 'code', 'christianName', 'phone', 'attended', 'points', 'late', 'absent', 'excused', 'noRecord', 'rate', 'time', 'signature'] as const
 type Column = (typeof COLUMNS)[number]
-const DEFAULT_COLUMNS: Column[] = ['code', 'attended', 'points', 'late', 'absent', 'excused', 'noRecord', 'rate', 'time']
-const COLUMNS_KEY = 'fe.attendance.top.columns'
+const DEFAULT_COLUMNS: Column[] = ['rank', 'name', 'code', 'attended', 'points', 'late', 'absent', 'excused', 'noRecord', 'rate', 'time']
+// v2: rank and name became choices; older saved choices did not list them.
+const COLUMNS_KEY = 'fe.attendance.top.columns.v2'
 
 /** The columns chosen for printing, kept on this device between visits. */
 function useColumns() {
@@ -400,6 +403,8 @@ function useColumns() {
  * the extra ones never), and on paper only when it was ticked for printing.
  */
 const SCREEN: Record<Column, string> = {
+  rank: '',
+  name: '',
   code: '',
   christianName: 'hidden',
   phone: 'hidden',
@@ -423,6 +428,8 @@ function PrintWithColumns({ cols, onChange, name }: { cols: Set<Column>; onChang
   const [open, setOpen] = useState(false)
   const label = (c: Column) =>
     ({
+      rank: t('attendance.top.cols.rank'),
+      name: t('attendance.top.cols.name'),
       code: t('attendance.top.cols.code'),
       christianName: t('attendance.top.cols.christianName'),
       phone: t('attendance.top.cols.phone'),

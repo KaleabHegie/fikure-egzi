@@ -1,15 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Trophy } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Printer, Trophy } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { PrintButton, PrintHeader } from '@/components/common/print'
+import { PrintHeader } from '@/components/common/print'
 import { EmptyState, ErrorState } from '@/components/common/states'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { MemberAvatar } from '@/features/members/components/member-avatar'
 import { memberFullName } from '@/features/members/utils'
 import { formatDate } from '@/lib/format'
+import { printPage } from '@/lib/print'
 import { cn } from '@/lib/utils'
 import { attendanceApi, attendanceKeys, useSessions } from '../api'
 import { PeriodFilter, type PeriodPreset, presetRange } from './period-filter'
@@ -43,6 +45,9 @@ export function TopAttendanceReport() {
   const [shown, setShown] = useState<number[] | null>(null)
   // Highest points first, or lowest first (for follow-up); ranks stay the same either way.
   const [order, setOrder] = useState<'desc' | 'asc'>('desc')
+  // The columns on paper, chosen when Print is pressed; the screen keeps its usual columns.
+  const [cols, setCols] = useColumns()
+  const vis = (c: Column) => colClass(c, cols)
 
   // One list per chosen kind, merged newest first.
   const base = { page: 1, pageSize: 100, from: range.from || undefined, to: range.to || undefined }
@@ -208,7 +213,7 @@ export function TopAttendanceReport() {
                     </Button>
                   ))}
                 </div>
-                <PrintButton size="sm" name={t('attendance.top.title')} />
+                <PrintWithColumns cols={cols} onChange={setCols} name={t('attendance.top.title')} />
               </div>
             </header>
             <div className="overflow-x-auto">
@@ -217,17 +222,21 @@ export function TopAttendanceReport() {
                   <TableRow className="hover:bg-transparent">
                     <TableHead className="w-14 pl-4">#</TableHead>
                     <TableHead>{t('attendance.top.member')}</TableHead>
+                    <TableHead className={vis('christianName')}>{t('attendance.top.cols.christianName')}</TableHead>
+                    <TableHead className={vis('phone')}>{t('attendance.top.cols.phone')}</TableHead>
                     {split && <TableHead>{t('attendance.fields.kind')}</TableHead>}
-                    <TableHead className="text-right">{t('attendance.top.attended')}</TableHead>
-                    <TableHead className="text-right">{t('attendance.report.points')}</TableHead>
-                    <TableHead className="hidden text-right sm:table-cell print:table-cell">{t('attendance.statuses.LATE')}</TableHead>
-                    <TableHead className="hidden text-right sm:table-cell print:table-cell">{t('attendance.statuses.ABSENT')}</TableHead>
-                    <TableHead className="hidden text-right sm:table-cell print:table-cell">{t('attendance.statuses.EXCUSED')}</TableHead>
-                    <TableHead className="hidden text-right sm:table-cell print:table-cell" title={t('attendance.top.noRecordHint')}>
+                    <TableHead className={cn('text-right', vis('attended'))}>{t('attendance.top.attended')}</TableHead>
+                    <TableHead className={cn('text-right', vis('points'))}>{t('attendance.report.points')}</TableHead>
+                    <TableHead className={cn('text-right', vis('late'))}>{t('attendance.statuses.LATE')}</TableHead>
+                    <TableHead className={cn('text-right', vis('absent'))}>{t('attendance.statuses.ABSENT')}</TableHead>
+                    <TableHead className={cn('text-right', vis('excused'))}>{t('attendance.statuses.EXCUSED')}</TableHead>
+                    <TableHead className={cn('text-right', vis('noRecord'))} title={t('attendance.top.noRecordHint')}>
                       {t('attendance.top.noRecord')}
                     </TableHead>
-                    <TableHead className="text-right">{t('attendance.member.rate')}</TableHead>
-                    <TableHead className="hidden pr-4 text-right md:table-cell print:table-cell">{t('attendance.member.timeAttended')}</TableHead>
+                    <TableHead className={cn('text-right', vis('rate'))}>{t('attendance.member.rate')}</TableHead>
+                    <TableHead className={cn('text-right', vis('time'))}>{t('attendance.member.timeAttended')}</TableHead>
+                    <TableHead className={cn('w-36', vis('signature'))}>{t('attendance.top.cols.signature')}</TableHead>
+                    <TableHead className="w-0 p-0 pr-4" aria-hidden />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -265,9 +274,15 @@ export function TopAttendanceReport() {
                                 <MemberAvatar member={r.member} className="print:hidden" />
                                 <span>
                                   <span className="block font-medium">{memberFullName(r.member)}</span>
-                                  <span className="block font-mono text-xs text-muted-foreground">{r.member.memberCode}</span>
+                                  <span className={cn('block font-mono text-xs text-muted-foreground', !cols.has('code') && 'print:hidden!')}>{r.member.memberCode}</span>
                                 </span>
                               </MemberLink>
+                            </TableCell>
+                            <TableCell rowSpan={lines.length} className={cn('align-top', vis('christianName'))}>
+                              {r.member.christianName || <span className="text-muted-foreground">—</span>}
+                            </TableCell>
+                            <TableCell rowSpan={lines.length} className={cn('tabular align-top whitespace-nowrap', vis('phone'))}>
+                              {r.member.phone || <span className="text-muted-foreground">—</span>}
                             </TableCell>
                           </>
                         )}
@@ -276,7 +291,9 @@ export function TopAttendanceReport() {
                             {line.label}
                           </TableCell>
                         )}
-                        <TallyCells tally={line.tally} sessions={line.sessions} showRate={line.rate} compact={split} divided={split && line.total} />
+                        <TallyCells tally={line.tally} sessions={line.sessions} showRate={line.rate} compact={split} divided={split && line.total} cols={cols} />
+                        {i === 0 && <TableCell rowSpan={lines.length} className={cn('border-b align-top', vis('signature'))} />}
+                        {i === 0 && <TableCell rowSpan={lines.length} className="w-0 p-0 pr-4" aria-hidden />}
                       </TableRow>
                     ))
                   })}
@@ -302,44 +319,45 @@ function TallyCells({
   showRate,
   compact,
   divided,
+  cols,
 }: {
   tally: AttendanceTally
   sessions: number
   showRate: boolean
   compact: boolean
   divided: boolean
+  cols: Set<Column>
 }) {
   const { t } = useTranslation()
   const cell = cn(compact && 'py-1.5', divided && 'border-t border-dashed')
+  const vis = (c: Column) => colClass(c, cols)
   return (
     <>
-      <TableCell className={cn(cell, 'tabular text-right font-semibold')}>
+      <TableCell className={cn(cell, 'tabular text-right font-semibold', vis('attended'))}>
         {r.attended} / {sessions}
       </TableCell>
-      <TableCell className={cn(cell, 'tabular text-right font-semibold')}>{r.points}</TableCell>
-      <TableCell className={cn(cell, 'tabular hidden text-right sm:table-cell print:table-cell')}>{r.late}</TableCell>
-      <TableCell className={cn(cell, 'tabular hidden text-right sm:table-cell print:table-cell')}>{r.absent}</TableCell>
-      <TableCell className={cn(cell, 'tabular hidden text-right sm:table-cell print:table-cell')}>
+      <TableCell className={cn(cell, 'tabular text-right font-semibold', vis('points'))}>{r.points}</TableCell>
+      <TableCell className={cn(cell, 'tabular text-right', vis('late'))}>{r.late}</TableCell>
+      <TableCell className={cn(cell, 'tabular text-right', vis('absent'))}>{r.absent}</TableCell>
+      <TableCell className={cn(cell, 'tabular text-right', vis('excused'))}>
         <Dim n={r.excused} />
       </TableCell>
-      <TableCell className={cn(cell, 'tabular hidden text-right sm:table-cell print:table-cell')}>
+      <TableCell className={cn(cell, 'tabular text-right', vis('noRecord'))}>
         <Dim n={sessions - r.present - r.late - r.absent - r.excused} />
       </TableCell>
-      <TableCell className={cn(cell, 'text-right')}>
+      <TableCell className={cn(cell, 'text-right', vis('rate'))}>
         {!showRate ? null : r.rate === null ? (
           <span className="text-muted-foreground">—</span>
         ) : (
           <span className="flex items-center justify-end gap-2">
-            <span className="h-1 w-12 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <span className="h-1 w-12 overflow-hidden rounded-full bg-muted print:hidden" aria-hidden>
               <span className="block h-full rounded-full bg-chart-1" style={{ width: `${r.rate}%` }} />
             </span>
             <span className="tabular w-10 font-medium">{r.rate}%</span>
           </span>
         )}
       </TableCell>
-      <TableCell className={cn(cell, 'tabular hidden pr-4 text-right md:table-cell print:table-cell')}>
-        {formatDuration(r.minutesAttended, t)}
-      </TableCell>
+      <TableCell className={cn(cell, 'tabular text-right', vis('time'))}>{formatDuration(r.minutesAttended, t)}</TableCell>
     </>
   )
 }
@@ -347,4 +365,119 @@ function TallyCells({
 /** A count, faded when it is zero so the non-zero ones stand out. */
 function Dim({ n }: { n: number }) {
   return <span className={cn(n === 0 && 'text-muted-foreground/60')}>{n}</span>
+}
+
+/** The columns that can go on paper, in table order. Rank, name and (when split) type always print. */
+const COLUMNS = ['code', 'christianName', 'phone', 'attended', 'points', 'late', 'absent', 'excused', 'noRecord', 'rate', 'time', 'signature'] as const
+type Column = (typeof COLUMNS)[number]
+const DEFAULT_COLUMNS: Column[] = ['code', 'attended', 'points', 'late', 'absent', 'excused', 'noRecord', 'rate', 'time']
+const COLUMNS_KEY = 'fe.attendance.top.columns'
+
+/** The columns chosen for printing, kept on this device between visits. */
+function useColumns() {
+  const [cols, setCols] = useState<Set<Column>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? 'null') as unknown
+      if (Array.isArray(saved)) return new Set(saved.filter((c): c is Column => (COLUMNS as readonly string[]).includes(c)))
+    } catch {
+      // A bad saved value falls back to the default.
+    }
+    return new Set(DEFAULT_COLUMNS)
+  })
+  const save = (next: Set<Column>) => {
+    setCols(next)
+    try {
+      localStorage.setItem(COLUMNS_KEY, JSON.stringify([...next]))
+    } catch {
+      // Private mode: the choice lasts until the page closes.
+    }
+  }
+  return [cols, save] as const
+}
+
+/**
+ * How a column shows: on screen as it always has (some only on wider screens,
+ * the extra ones never), and on paper only when it was ticked for printing.
+ */
+const SCREEN: Record<Column, string> = {
+  code: '',
+  christianName: 'hidden',
+  phone: 'hidden',
+  attended: '',
+  points: '',
+  late: 'hidden sm:table-cell',
+  absent: 'hidden sm:table-cell',
+  excused: 'hidden sm:table-cell',
+  noRecord: 'hidden sm:table-cell',
+  rate: '',
+  time: 'hidden md:table-cell',
+  signature: 'hidden',
+}
+function colClass(c: Column, printed: Set<Column>) {
+  return cn(SCREEN[c], printed.has(c) ? 'print:table-cell' : 'print:hidden!')
+}
+
+/** Print: first tick the columns to put on paper, then print. */
+function PrintWithColumns({ cols, onChange, name }: { cols: Set<Column>; onChange: (next: Set<Column>) => void; name: string }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const label = (c: Column) =>
+    ({
+      code: t('attendance.top.cols.code'),
+      christianName: t('attendance.top.cols.christianName'),
+      phone: t('attendance.top.cols.phone'),
+      attended: t('attendance.top.attended'),
+      points: t('attendance.report.points'),
+      late: t('attendance.statuses.LATE'),
+      absent: t('attendance.statuses.ABSENT'),
+      excused: t('attendance.statuses.EXCUSED'),
+      noRecord: t('attendance.top.noRecord'),
+      rate: t('attendance.member.rate'),
+      time: t('attendance.member.timeAttended'),
+      signature: t('attendance.top.cols.signature'),
+    })[c]
+  const toggle = (c: Column) => {
+    const next = new Set(cols)
+    if (next.has(c)) next.delete(c)
+    else next.add(c)
+    onChange(next)
+  }
+  const print = () => {
+    setOpen(false)
+    // Let the window close before the page is printed, so it is not on the paper.
+    window.setTimeout(() => void printPage(name), 300)
+  }
+  return (
+    <>
+      <Button size="sm" variant="outline" className="print:hidden" onClick={() => setOpen(true)}>
+        <Printer />
+        {t('print.print')}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t('attendance.top.columns')}</DialogTitle>
+            <DialogDescription>{t('attendance.top.columnsHint')}</DialogDescription>
+          </DialogHeader>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1">
+            {COLUMNS.map((c) => (
+              <label key={c} className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-muted/50">
+                <input type="checkbox" className="size-4 accent-primary" checked={cols.has(c)} onChange={() => toggle(c)} />
+                {label(c)}
+              </label>
+            ))}
+          </div>
+          <DialogFooter className="gap-2 sm:justify-between">
+            <Button variant="ghost" onClick={() => onChange(new Set(DEFAULT_COLUMNS))}>
+              {t('attendance.top.columnsReset')}
+            </Button>
+            <Button onClick={print}>
+              <Printer />
+              {t('print.print')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  )
 }
